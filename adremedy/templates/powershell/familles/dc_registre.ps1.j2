@@ -1,0 +1,65 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [ValidateSet('Audit', 'Appliquer')][string]$Etape = [= ('Audit' if cfg.valeurs_audit is defined else 'Appliquer') | ps_str =],
+    [string]$NomGpo = [= ('ADRemedy - ' ~ risk_id) | ps_str =][% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER Etape
+    « Audit » : active seulement la journalisation pour repérer les clients incompatibles (sans
+    rien bloquer). « Appliquer » : impose le réglage sécurisé sur les contrôleurs de domaine.
+    Procédez dans cet ordre, en laissant 1 à 2 semaines d'audit entre les deux.
+
+.PARAMETER NomGpo
+    Nom de la GPO dédiée, liée à l'OU Domain Controllers.
+[% endblock %]
+[% block corps %]
+$Valeurs      = [= cfg.valeurs | default([]) | ps =]
+$ValeursAudit = [= cfg.valeurs_audit | default([]) | ps =]
+$Evenements   = [= cfg.evenements | default([]) | ps =]
+$Smb1         = [= cfg.smb1 | default(false) | ps =]
+
+Write-ADRemedyTitre 'Diagnostic de chaque contrôleur de domaine'
+Read-ADRemedyRegistreDc -Valeurs $Valeurs
+foreach ($dc in (Get-ADRemedyControleurDomaine)) {
+    $hote = [string]$dc.HostName
+    foreach ($e in $Evenements) {
+        $nombre = Invoke-ADRemedyDistant -Ordinateur $hote -Bloc {
+            param($journal, $id)
+            @(Get-WinEvent -FilterHashtable @{ LogName = $journal; Id = $id; StartTime = (Get-Date).AddDays(-7) } -MaxEvents 1000 -ErrorAction SilentlyContinue).Count
+        } -Arguments @($e.Journal, [int]$e.Id)
+        if ($null -ne $nombre) { Write-ADRemedyConstat $hote ("{0} événement(s) {1} sur 7 jours : {2}" -f $nombre, $e.Id, $e.Description) }
+    }
+    if ($Smb1) {
+        $smb = Invoke-ADRemedyDistant -Ordinateur $hote -Bloc { Get-SmbServerConfiguration | Select-Object EnableSMB1Protocol, AuditSmb1Access }
+        if ($smb) { Write-ADRemedyConstat $hote ("SMBv1 activé : {0} · audit SMBv1 : {1}" -f $smb.EnableSMB1Protocol, $smb.AuditSmb1Access) }
+    }
+}
+
+if ($Etape -eq 'Audit' -and $ValeursAudit.Count -gt 0) {
+    Write-ADRemedyTitre 'Étape 1 : activation de l''audit (rien n''est bloqué)'
+    $gpo = $null
+    foreach ($v in $ValeursAudit) {
+        if ($v.Portee -eq 'dc') {
+            foreach ($dc in (Get-ADRemedyControleurDomaine)) {
+                Invoke-ADRemedyRegistreDistant -Ordinateur ([string]$dc.HostName) -Cle $v.Cle -Nom $v.Nom -Type $v.Type -Valeur $v.Valeur
+            }
+        } else {
+            if (-not $gpo) { $gpo = Get-ADRemedyGpo -Nom $NomGpo }
+            Invoke-ADRemedyGpoRegistre -NomGpo $NomGpo -Gpo $gpo -Cle $v.Cle -Nom $v.Nom -Type $v.Type -Valeur $v.Valeur
+        }
+    }
+    if ($ValeursAudit | Where-Object { $_.Portee -ne 'dc' }) { Invoke-ADRemedyGpoLien -NomGpo $NomGpo -Gpo $gpo -Cible 'DC' -Appliquee }
+    Write-ADRemedyAlerte 'Analysez les événements pendant 1 à 2 semaines, corrigez les clients signalés, puis relancez avec -Etape Appliquer.'
+} else {
+    Write-ADRemedyTitre 'Application du réglage sécurisé (GPO liée aux contrôleurs de domaine)'
+    $gpo = Get-ADRemedyGpo -Nom $NomGpo
+    foreach ($v in $Valeurs) { Invoke-ADRemedyGpoRegistre -NomGpo $NomGpo -Gpo $gpo -Cle $v.Cle -Nom $v.Nom -Type $v.Type -Valeur $v.Valeur }
+    Invoke-ADRemedyGpoLien -NomGpo $NomGpo -Gpo $gpo -Cible 'DC' -Appliquee
+[% if cfg.redemarrage | default(false) %]
+    Write-ADRemedyAlerte 'Redémarrez les contrôleurs de domaine un par un pour appliquer ce réglage.'
+[% endif %]
+}
+[% if cfg.alerte is defined %]
+Write-ADRemedyAlerte [= cfg.alerte | ps_str =]
+[% endif %]
+[% endblock %]

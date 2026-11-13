@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block titre %}ADRemedy{% endblock %} · ADRemedy</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+<link rel="icon" href="{{ url_for('static', filename='logo.svg') }}" type="image/svg+xml">
+<script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body{% block body_attrs %}{% endblock %}>
+<a class="evitement" href="#contenu">Aller au contenu</a>
+<header class="entete">
+  <div class="conteneur entete__ligne">
+    <a class="marque" href="{{ url_for('site.accueil') }}" aria-label="ADRemedy, accueil">
+      <span class="marque__logo" aria-hidden="true">AR</span><span class="marque__nom">ADRemedy</span>
+    </a>
+    <nav class="nav" aria-label="Navigation principale">
+      <a href="{{ url_for('site.accueil') }}"{% if request.endpoint == 'site.accueil' %} aria-current="page"{% endif %}>Analyser un rapport</a>
+      {% if analyse %}<a href="{{ url_for('site.synthese') }}"{% if request.endpoint in ('site.synthese', 'site.plan_semaines', 'site.action') %} aria-current="page"{% endif %}>Mon analyse</a>{% endif %}
+      <a href="{{ url_for('site.fiches') }}"{% if request.endpoint in ('site.fiches', 'site.fiche') %} aria-current="page"{% endif %}>Fiches (187)</a>
+      <a href="{{ url_for('site.comparer_formulaire') }}"{% if request.endpoint in ('site.comparer_formulaire', 'site.comparer_rapports') %} aria-current="page"{% endif %}>Comparer</a>
+      <a href="{{ url_for('site.aide') }}"{% if request.endpoint == 'site.aide' %} aria-current="page"{% endif %}>{{ 'Aide' if mode_application else 'Aide & API' }}</a>
+    </nav>
+  </div>
+</header>
+<main id="contenu" class="conteneur principal">
+{% with messages = get_flashed_messages() %}{% for m in messages %}
+  <p class="alerte alerte--info" role="status">{{ m }}</p>
+{% endfor %}{% endwith %}
+{% block contenu %}{% endblock %}
+</main>
+<footer class="pied">
+  <div class="conteneur pied__ligne">
+    <p>ADRemedy {{ version }} · le rapport est traité comme non fiable, jamais écrit sur le disque, et l'analyse est effacée de la mémoire après inactivité.</p>
+    <p>Règles et textes de référence : <a href="https://github.com/netwrix/pingcastle" rel="noopener noreferrer" target="_blank">PingCastle</a> (licence Non-Profit OSL).</p>
+  </div>
+</footer>
+</body>
+</html>

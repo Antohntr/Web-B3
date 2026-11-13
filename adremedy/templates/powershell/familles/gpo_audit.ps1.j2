@@ -1,0 +1,41 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string]$NomGpo = 'ADRemedy - Audit des controleurs de domaine',
+    [int]$TailleJournalMo = 1024[% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER NomGpo
+    Nom de la GPO d'audit créée et liée à l'OU Domain Controllers.
+
+.PARAMETER TailleJournalMo
+    Taille maximale du journal Sécurité des DC (en Mo).
+[% endblock %]
+[% block corps %]
+# Stratégie d'audit avancée recommandée pour les contrôleurs de domaine (Microsoft / ANSSI).
+# Valeur : 1 = succès, 2 = échec, 3 = succès et échec.
+$Audit = [= cfg.sous_categories | ps =]
+$Libelles = @{ 1 = 'Success'; 2 = 'Failure'; 3 = 'Success and Failure' }
+
+$lignes = @('Machine Name,Policy Target,Subcategory,Subcategory GUID,Inclusion Setting,Exclusion Setting,Setting Value')
+foreach ($a in $Audit) { $lignes += (',System,{0},{1},{2},,{3}' -f $a.Nom, $a.Guid, $Libelles[[int]$a.Valeur], $a.Valeur) }
+$contenu = [Text.Encoding]::ASCII.GetBytes((($lignes -join "`r`n") + "`r`n"))
+
+Write-ADRemedyTitre 'Stratégie d''audit avancée à déployer'
+foreach ($a in $Audit) { Write-ADRemedyInfo ("{0} : {1}" -f $a.Nom, $Libelles[[int]$a.Valeur]) }
+
+$gpo = Get-ADRemedyGpo -Nom $NomGpo
+# Force l'utilisation des sous-catégories (sinon l'ancienne stratégie d'audit peut les écraser).
+Invoke-ADRemedyGpoRegistre -NomGpo $NomGpo -Gpo $gpo -Cle 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa' -Nom 'SCENoApplyLegacyAuditPolicy' -Type 'DWord' -Valeur 1
+Invoke-ADRemedyGpoRegistre -NomGpo $NomGpo -Gpo $gpo -Cle 'HKLM\SOFTWARE\Policies\Microsoft\Windows\EventLog\Security' -Nom 'MaxSize' -Type 'DWord' -Valeur ($TailleJournalMo * 1024)
+$gpo = Get-GPO -Name $NomGpo -Domain $script:Domaine.DNSRoot -ErrorAction SilentlyContinue
+if ($gpo) {
+    $chemin = Get-ADRemedyCheminFichierGpo ([string]$gpo.Id) 'Machine\Microsoft\Windows NT\Audit\audit.csv'
+    if (Test-Path $chemin) { Write-ADRemedyInfo 'Un fichier audit.csv existe déjà dans cette GPO : il est conservé.' }
+    else { Invoke-ADRemedyNouveauFichierSysvol -Chemin $chemin -Contenu $contenu -GpoId ([string]$gpo.Id) -Action 'Écrire la stratégie d''audit (audit.csv)' -Cible $NomGpo }
+    Add-ADRemedyGpoExtension -GpoId ([string]$gpo.Id) -Extension '[{F3CCC681-B74C-4060-9F26-CD84525DCA2A}{0F3F3735-573D-9804-99E4-AB2A69BA5FD4}]'
+} else {
+    Write-ADRemedyLog -Cible $NomGpo -Action 'Écrire la stratégie d''audit (audit.csv)' -Resultat 'Simulé'
+}
+Invoke-ADRemedyGpoLien -NomGpo $NomGpo -Gpo $gpo -Cible 'DC' -Appliquee
+Write-ADRemedyAlerte 'Centralisez si possible les journaux des DC (SIEM ou Windows Event Forwarding) : un attaquant efface souvent les journaux locaux.'
+[% endblock %]

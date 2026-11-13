@@ -1,0 +1,71 @@
+[% extends 'script.ps1.j2' %]
+[% block corps %]
+$Strategie = [= cfg.strategie | ps_str =]
+$rodcs = @(Get-ADObject -LDAPFilter '(&(objectCategory=computer)(userAccountControl:1.2.840.113556.1.4.803:=67108864))' -Properties name, 'msDS-KrbTgtLink', 'msDS-NeverRevealGroup', 'msDS-RevealOnDemandGroup' @script:ParamServeur)
+Write-ADRemedyInfo "$($rodcs.Count) contrôleur(s) de domaine en lecture seule (RODC)."
+
+function Get-ADRemedyDnGroupe([string]$Sid) {
+    try { return [string](Get-ADGroup -Identity $Sid @script:ParamServeur).DistinguishedName } catch { return $null }
+}
+
+switch ($Strategie) {
+    'krbtgt_orphelin' {
+        Write-ADRemedyTitre 'Comptes krbtgt_XXXXX de RODC'
+        $lies = @{}
+        foreach ($r in $rodcs) { foreach ($l in @($r.'msDS-KrbTgtLink' | Where-Object { $_ })) { $lies[[string]$l] = [string]$r.name } }
+        foreach ($k in @(Get-ADObject -LDAPFilter '(&(objectCategory=person)(objectClass=user)(sAMAccountName=krbtgt_*))' -Properties sAMAccountName, whenCreated @script:ParamServeur)) {
+            $dn = [string]$k.DistinguishedName
+            if ($lies.ContainsKey($dn)) { Write-ADRemedyInfo "$($k.sAMAccountName) : lié au RODC $($lies[$dn])"; continue }
+            Write-ADRemedyConstat ([string]$k.sAMAccountName) "aucun RODC associé (créé le $($k.whenCreated))"
+            $null = Invoke-ADRemedyAction -Cible ([string]$k.sAMAccountName) -Action 'Supprimer le compte krbtgt orphelin' -TypeSauvegarde 'Irreversible' `
+                -Avant @{ Description = "Compte $dn supprimé (récupérable par la corbeille AD si elle est activée)" } -Bloc {
+                Remove-ADObject -Identity $dn -Confirm:$false -ErrorAction Stop @script:ParamServeur
+            }
+        }
+    }
+    'never_reveal' {
+        $Requis = @('S-1-5-32-544', 'S-1-5-32-548', 'S-1-5-32-549', 'S-1-5-32-551', "$script:DomaineSid-572")
+        foreach ($r in $rodcs) {
+            Write-ADRemedyTitre "RODC $($r.name) : groupes jamais répliqués (msDS-NeverRevealGroup)"
+            $actuel = @($r.'msDS-NeverRevealGroup' | Where-Object { $_ } | ForEach-Object { [string]$_ })
+            $nouveau = New-Object System.Collections.Generic.List[string]
+            foreach ($a in $actuel) { $nouveau.Add($a) }
+            foreach ($sid in $Requis) {
+                $dn = Get-ADRemedyDnGroupe $sid
+                if (-not $dn) { continue }
+                if ($actuel -contains $dn) { continue }
+                Write-ADRemedyConstat ([string]$r.name) "groupe absent : $dn"
+                $nouveau.Add($dn)
+            }
+            if ($nouveau.Count -eq $actuel.Count) { Write-ADRemedyInfo 'Conforme.'; continue }
+            Invoke-ADRemedyAttribut -DN ([string]$r.DistinguishedName) -Remplacer @{ 'msDS-NeverRevealGroup' = [string[]]$nouveau.ToArray() } -Action 'Ajouter les groupes privilégiés à la liste « jamais répliqués »' -Cible ([string]$r.name)
+        }
+    }
+    'reveal_on_demand' {
+        $privilegies = @{}
+        foreach ($sid in (Get-ADRemedySidPrivilegie)) { $dn = Get-ADRemedyDnGroupe $sid; if ($dn) { $privilegies[$dn] = $true } }
+        foreach ($m in (Get-ADRemedyMembrePrivilegie)) { $privilegies[[string]$m.DistinguishedName] = $true }
+        foreach ($r in $rodcs) {
+            Write-ADRemedyTitre "RODC $($r.name) : comptes répliqués à la demande (msDS-RevealOnDemandGroup)"
+            $actuel = @($r.'msDS-RevealOnDemandGroup' | Where-Object { $_ } | ForEach-Object { [string]$_ })
+            $retires = @($actuel | Where-Object { $privilegies.ContainsKey($_) })
+            if ($retires.Count -eq 0) { Write-ADRemedyInfo 'Conforme.'; continue }
+            foreach ($x in $retires) { Write-ADRemedyConstat ([string]$r.name) "privilégié autorisé : $x" }
+            $reste = @($actuel | Where-Object { -not $privilegies.ContainsKey($_) })
+            if ($reste.Count -gt 0) { Invoke-ADRemedyAttribut -DN ([string]$r.DistinguishedName) -Remplacer @{ 'msDS-RevealOnDemandGroup' = [string[]]$reste } -Action 'Retirer les comptes privilégiés de la réplication à la demande' -Cible ([string]$r.name) }
+            else { Invoke-ADRemedyAttribut -DN ([string]$r.DistinguishedName) -Effacer @('msDS-RevealOnDemandGroup') -Action 'Retirer les comptes privilégiés de la réplication à la demande' -Cible ([string]$r.name) }
+        }
+    }
+    'sysvol_lecture_seule' {
+        foreach ($r in $rodcs) {
+            $dn = "CN=SYSVOL Subscription,CN=Domain System Volume,CN=DFSR-LocalSettings,$($r.DistinguishedName)"
+            $abonnement = $null
+            try { $abonnement = Get-ADObject -Identity $dn -Properties 'msDFSR-ReadOnly' @script:ParamServeur } catch { Write-ADRemedyAlerte "$($r.name) : abonnement DFSR introuvable (SYSVOL encore répliqué par FRS ?)"; continue }
+            if ($abonnement.'msDFSR-ReadOnly' -eq $true -or [string]$abonnement.'msDFSR-ReadOnly' -eq 'TRUE') { Write-ADRemedyInfo "$($r.name) : SYSVOL déjà en lecture seule."; continue }
+            Write-ADRemedyConstat ([string]$r.name) 'SYSVOL accessible en écriture'
+            Invoke-ADRemedyAttribut -DN $dn -Remplacer @{ 'msDFSR-ReadOnly' = $true } -Action 'Passer le SYSVOL du RODC en lecture seule (msDFSR-ReadOnly)' -Cible ([string]$r.name)
+        }
+    }
+}
+if ($rodcs.Count -eq 0 -and $Strategie -ne 'krbtgt_orphelin') { Write-ADRemedyInfo 'Aucun RODC : rien à corriger.' }
+[% endblock %]

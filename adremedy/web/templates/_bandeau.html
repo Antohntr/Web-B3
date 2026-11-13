@@ -1,0 +1,25 @@
+{# En-tête commun aux écrans d'une analyse : domaine, exports, effacement #}
+<div class="bandeau">
+  <div>
+    <p class="bandeau__sur">Analyse du rapport <span class="mono">{{ analyse.nom_fichier }}</span></p>
+    <p class="bandeau__domaine mono">{{ rapport.domain.fqdn or 'Domaine inconnu' }}</p>
+  </div>
+  <div class="bandeau__actions">
+    <details class="menu">
+      <summary class="bouton bouton--secondaire">Exporter</summary>
+      <ul class="menu__liste">
+        <li><a href="{{ url_for('site.export_pdf') }}">Rapport PDF (synthèse, plan et fiches)</a></li>
+        <li><a href="{{ url_for('site.export_zip') }}">Tous les scripts PowerShell (.zip)</a></li>
+        <li><a href="{{ url_for('site.export_json') }}">Plan complet (.json)</a></li>
+      </ul>
+    </details>
+    <form method="post" action="{{ url_for('site.effacer') }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <button class="bouton bouton--discret" type="submit">Effacer l'analyse</button>
+    </form>
+  </div>
+</div>
+<nav class="onglets-analyse" aria-label="Étapes de l'analyse">
+  <a href="{{ url_for('site.synthese') }}"{% if request.endpoint == 'site.synthese' %} aria-current="page"{% endif %}>1. Synthèse</a>
+  <a href="{{ url_for('site.plan_semaines') }}"{% if request.endpoint in ('site.plan_semaines', 'site.action') %} aria-current="page"{% endif %}>2. Plan sur 4 semaines</a>
+</nav>

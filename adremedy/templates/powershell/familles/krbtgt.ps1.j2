@@ -1,0 +1,51 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [int]$HeuresMinimum = 10[% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER HeuresMinimum
+    Délai minimal (en heures) entre deux changements du mot de passe krbtgt. 10 h = durée de vie
+    par défaut d'un ticket Kerberos. Ne pas réduire sans connaître la politique Kerberos du domaine.
+[% endblock %]
+[% block corps %]
+Write-ADRemedyTitre 'Compte krbtgt'
+$krbtgt = Get-ADUser -Identity "$script:DomaineSid-502" -Properties pwdLastSet, sAMAccountName @script:ParamServeur
+$age = [datetime]::FromFileTimeUtc([int64]$krbtgt.pwdLastSet)
+$heures = [int]((Get-Date).ToUniversalTime() - $age).TotalHours
+Write-ADRemedyConstat 'krbtgt' ("dernier changement du mot de passe : {0:dd/MM/yyyy HH:mm} UTC (il y a {1} jour(s))" -f $age, [int]($heures / 24))
+
+Write-ADRemedyTitre 'Contrôle de la réplication (indispensable avant tout changement)'
+$echecs = @(Get-ADReplicationFailure -Target ([string]$script:Domaine.DNSRoot) -Scope Domain @script:ParamServeur | Where-Object { $_.FailureCount -gt 0 })
+$bloquant = $false
+if ($echecs.Count -gt 0) {
+    foreach ($e in $echecs) { Write-ADRemedyLog -Cible ([string]$e.Server) -Action 'Réplication' -Resultat 'Erreur' -Message "$($e.FailureCount) échec(s) avec $($e.Partner)" }
+    Write-ADRemedyAlerte 'Réplication en échec : corrigez-la AVANT de changer le mot de passe krbtgt (sinon des DC seraient bloqués).'
+    $bloquant = $true
+} else {
+    Write-ADRemedyInfo 'Aucun échec de réplication détecté.'
+}
+if ($heures -lt $HeuresMinimum) {
+    Write-ADRemedyAlerte "Le mot de passe a été changé il y a $heures h : attendez au moins $HeuresMinimum h avant le second changement."
+    $bloquant = $true
+}
+
+if (-not $bloquant) {
+    $dn = [string]$krbtgt.DistinguishedName
+    $null = Invoke-ADRemedyAction -Cible 'krbtgt' -Action 'Changer le mot de passe (aléatoire, 32 caractères)' -TypeSauvegarde 'Irreversible' `
+        -Avant @{ Description = 'Changement du mot de passe krbtgt (irréversible, sans impact si la réplication est saine)' } -Bloc {
+        $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!#%+-=?@_'
+        $octets = New-Object byte[] 32
+        [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($octets)
+        $secure = New-Object System.Security.SecureString
+        foreach ($o in $octets) { $secure.AppendChar($alphabet[$o % $alphabet.Length]) }
+        Set-ADAccountPassword -Identity $dn -Reset -NewPassword $secure @script:ParamServeur
+    }
+    if (-not $script:Simulation) {
+        Write-Host ''
+        Write-Host '  Changement effectué. Pour invalider complètement d''éventuels « Golden Tickets » :' -ForegroundColor Green
+        Write-Host "   1. Vérifiez la réplication sur tous les DC (repadmin /replsummary)." -ForegroundColor Green
+        Write-Host "   2. Attendez au moins $HeuresMinimum heures." -ForegroundColor Green
+        Write-Host '   3. Relancez ce script avec -Executer pour le SECOND changement.' -ForegroundColor Green
+    }
+}
+[% endblock %]

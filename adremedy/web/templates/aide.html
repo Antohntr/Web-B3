@@ -1,0 +1,78 @@
+{% extends 'base.html' %}
+{% block titre %}{{ 'Aide' if mode_application else 'Aide et API' }}{% endblock %}
+{% block contenu %}
+{% set base = request.host_url.rstrip('/') %}
+<h1 class="titre-page">{{ 'Aide' if mode_application else 'Aide et API' }}</h1>
+<nav class="sommaire" aria-label="Sommaire">
+  <a href="#rapport">Obtenir le rapport</a> · <a href="#scripts">Utiliser les scripts</a> · <a href="#securite">Sécurité</a>{% if not mode_application %} · <a href="#api">API REST</a>{% endif %}
+</nav>
+
+<section class="carte" id="rapport">
+  <h2>1. Obtenir le rapport PingCastle</h2>
+  <ol class="liste-etapes">
+    <li>Télécharger PingCastle sur <a href="https://www.pingcastle.com/download/" rel="noopener noreferrer" target="_blank">pingcastle.com</a> et le décompresser sur un poste joint au domaine.</li>
+    <li>Lancer <span class="mono">PingCastle.exe --healthcheck</span> avec un simple compte utilisateur du domaine.</li>
+    <li>Déposer ici le fichier <span class="mono">ad_hc_&lt;domaine&gt;.xml</span> créé dans le même dossier (pas le rapport HTML).</li>
+  </ol>
+</section>
+
+<section class="carte" id="scripts">
+  <h2>2. Utiliser les scripts</h2>
+  <p>Chaque script est autonome et fonctionne avec Windows PowerShell 5.1 ou PowerShell 7, sur un poste d'administration disposant des outils RSAT (voir <span class="mono">scripts\Test-PrerequisAD.ps1</span>).</p>
+  <div class="tableau-defilant">
+  <table class="tableau">
+    <thead><tr><th scope="col">Commande</th><th scope="col">Effet</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">.\Remediate-&lt;règle&gt;.ps1</td><td>Simulation : affiche ce qui serait corrigé, ne modifie rien.</td></tr>
+      <tr><td class="mono">.\Remediate-&lt;règle&gt;.ps1 -Executer</td><td>Applique les corrections (confirmation « OUI » pour les corrections assistées), journalise et sauvegarde l'état d'origine.</td></tr>
+      <tr><td class="mono">.\Remediate-&lt;règle&gt;.ps1 -Restaurer &lt;fichier.json&gt; -Executer</td><td>Retour arrière à partir de la sauvegarde (sauf actions irréversibles).</td></tr>
+      <tr><td class="mono">Get-Help .\Remediate-&lt;règle&gt;.ps1 -Full</td><td>Aide détaillée : danger, étapes, précautions, paramètres propres à la règle.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>Journaux et sauvegardes : <span class="mono">C:\Logs_Remediation_AD\&lt;règle&gt;\</span>. Les scripts téléchargés doivent être débloqués après lecture : <span class="mono">Get-ChildItem *.ps1 | Unblock-File</span>.</p>
+</section>
+
+<section class="carte" id="securite">
+  <h2>3. Sécurité et confidentialité</h2>
+  <ul>
+    <li>Le rapport est lu comme un fichier hostile : DTD et entités XML refusées (protection XXE), 100 Mo maximum, nom de fichier jamais réutilisé tel quel.</li>
+    <li>Il n'est <strong>jamais écrit sur le disque</strong>. Le plan calculé reste en mémoire, rattaché à votre navigateur par un identifiant aléatoire, et s'efface après {{ (config.DUREE_VIE_ANALYSE // 60) }} minutes d'inactivité, au bouton « Effacer l'analyse » ou à l'arrêt du serveur.</li>
+    <li>Les données du rapport insérées dans les scripts sont échappées : un rapport piégé ne peut pas y injecter de commande.</li>
+    <li>Le site applique une politique de sécurité du contenu stricte (aucun script externe), une protection CSRF sur les formulaires et n'écoute par défaut que sur ce poste (127.0.0.1).{% if mode_application %} Dans l'application, il n'accepte en plus que la fenêtre ADRemedy qui l'a lancé (jeton d'accès tiré à chaque ouverture).{% endif %}</li>
+  </ul>
+</section>
+
+{% if not mode_application %}
+<section class="carte" id="api">
+  <h2>4. API REST</h2>
+  <p>L'API est sans état : elle ne conserve rien et n'utilise pas de cookie.{% if config.CLE_API %} Elle est protégée : ajoutez l'en-tête <span class="mono">X-API-Key</span>.{% endif %}</p>
+  <div class="tableau-defilant">
+  <table class="tableau">
+    <thead><tr><th scope="col">Méthode et chemin</th><th scope="col">Rôle</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">GET /api/sante</td><td>État du service et version.</td></tr>
+      <tr><td class="mono">POST /api/analyse</td><td>Rapport XML → plan JSON. <span class="mono">?format=zip</span> : scripts ; <span class="mono">?format=pdf</span> : rapport PDF.</td></tr>
+      <tr><td class="mono">POST /api/comparer</td><td>Deux rapports (champs <span class="mono">avant</span> et <span class="mono">apres</span>) → évolution des scores et des failles.</td></tr>
+      <tr><td class="mono">GET /api/regles</td><td>Résumé des 187 fiches.</td></tr>
+      <tr><td class="mono">GET /api/regles/&lt;règle&gt;</td><td>Fiche complète (ex. <span class="mono">A-Krbtgt</span>).</td></tr>
+      <tr><td class="mono">GET /api/regles/&lt;règle&gt;/script</td><td>Script PowerShell générique de la règle.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>Le rapport s'envoie en <span class="mono">multipart/form-data</span> (champ <span class="mono">rapport</span>) ou brut avec <span class="mono">Content-Type: application/xml</span>. Erreurs : JSON <span class="mono">{"erreur": "…", "code": …}</span> avec les codes 400, 401, 404, 413 (fichier trop gros), 415 (format d'envoi) ou 422 (rapport invalide).</p>
+  <h3>Exemples PowerShell</h3>
+  <pre class="commande" id="ex-ps">$plan = Invoke-RestMethod -Method Post -Uri {{ base }}/api/analyse `
+    -ContentType 'application/xml' -InFile .\ad_hc_mondomaine.local.xml
+$plan.semaines | ForEach-Object { "$($_.titre) : $($_.actions.Count) action(s)" }
+
+Invoke-WebRequest -Method Post -Uri "{{ base }}/api/analyse?format=zip" `
+    -ContentType 'application/xml' -InFile .\ad_hc_mondomaine.local.xml -OutFile scripts.zip</pre>
+  <button class="bouton bouton--secondaire" type="button" data-copier="ex-ps">Copier</button>
+  <h3>Exemple curl</h3>
+  <pre class="commande" id="ex-curl">curl -F "rapport=@ad_hc_mondomaine.local.xml" {{ base }}/api/analyse
+curl -F "avant=@ancien.xml" -F "apres=@nouveau.xml" {{ base }}/api/comparer</pre>
+  <button class="bouton bouton--secondaire" type="button" data-copier="ex-curl">Copier</button>
+</section>
+{% endif %}
+{% endblock %}

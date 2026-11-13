@@ -1,0 +1,68 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string]$ServeurDns,
+    [string[]]$Zones = @()[% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER ServeurDns
+    Serveur DNS à configurer (par défaut : -Serveur ou le premier contrôleur de domaine).
+    Les zones intégrées à l'AD se répliquent : un seul serveur suffit.
+
+.PARAMETER Zones
+    Zones à traiter (par défaut : toutes les zones concernées).
+[% endblock %]
+[% block corps %]
+$Strategie = [= cfg.strategie | ps_str =]
+$Portee = [= cfg.portee | default('toutes') | ps_str =]
+if (-not $ServeurDns) { $ServeurDns = $(if ($Serveur) { $Serveur } else { [string](@(Get-ADRemedyControleurDomaine)[0].HostName) }) }
+Write-ADRemedyInfo "Serveur DNS interrogé : $ServeurDns"
+$critiques = @([string]$script:Domaine.DNSRoot, "_msdcs.$($script:Domaine.Forest)")
+$liste = @(Get-DnsServerZone -ComputerName $ServeurDns | Where-Object { $_.ZoneType -eq 'Primary' -and -not $_.IsAutoCreated -and $_.ZoneName -ne 'TrustAnchors' })
+if ($Zones.Count -gt 0) { $liste = @($liste | Where-Object { $Zones -contains $_.ZoneName }) }
+switch ($Portee) {
+    'critiques' { $liste = @($liste | Where-Object { $critiques -contains $_.ZoneName }) }
+    'autres'    { $liste = @($liste | Where-Object { $critiques -notcontains $_.ZoneName }) }
+}
+
+switch ($Strategie) {
+    'mise_a_jour' {
+        Write-ADRemedyTitre 'Mises à jour dynamiques des zones'
+        foreach ($z in $liste) {
+            if ([string]$z.DynamicUpdate -ne 'NonsecureAndSecure') { continue }
+            Write-ADRemedyConstat $z.ZoneName 'mises à jour non sécurisées acceptées'
+            if (-not $z.IsDsIntegrated) { Write-ADRemedyAlerte "$($z.ZoneName) : zone non intégrée à l'AD, « Sécurisées uniquement » indisponible : intégrez-la d'abord à l'AD."; continue }
+            $nom = [string]$z.ZoneName
+            $null = Invoke-ADRemedyAction -Cible $nom -Action 'Mises à jour dynamiques : sécurisées uniquement' -TypeSauvegarde 'DnsZone' `
+                -Avant @{ Zone = $nom; Serveur = $ServeurDns; DynamicUpdate = [string]$z.DynamicUpdate } -Bloc {
+                Set-DnsServerPrimaryZone -Name $nom -ComputerName $ServeurDns -DynamicUpdate Secure -ErrorAction Stop
+            }
+        }
+    }
+    'transfert' {
+        Write-ADRemedyTitre 'Transferts de zone'
+        foreach ($z in $liste) {
+            if ([string]$z.SecureSecondaries -notin @('TransferAnyServer', 'TransferToZoneNameServer')) { continue }
+            Write-ADRemedyConstat $z.ZoneName "transfert autorisé ($($z.SecureSecondaries))"
+            $nom = [string]$z.ZoneName
+            $null = Invoke-ADRemedyAction -Cible $nom -Action 'Interdire les transferts de zone' -TypeSauvegarde 'DnsZone' `
+                -Avant @{ Zone = $nom; Serveur = $ServeurDns; SecureSecondaries = [string]$z.SecureSecondaries } -Bloc {
+                Set-DnsServerPrimaryZone -Name $nom -ComputerName $ServeurDns -SecureSecondaries NoTransfer -ErrorAction Stop
+            }
+        }
+        Write-ADRemedyAlerte 'Si des serveurs DNS secondaires existent, autorisez-les explicitement : Set-DnsServerPrimaryZone -SecureSecondaries TransferToSecureServers -SecondaryServers <IP>.'
+    }
+    'creation_enfant' {
+        Write-ADRemedyTitre 'Droit « Créer des objets enfants » des zones DNS'
+        foreach ($partition in @("DC=DomainDnsZones,$($script:Domaine.DistinguishedName)", "CN=MicrosoftDNS,CN=System,$($script:Domaine.DistinguishedName)")) {
+            $base = $(if ($partition -like 'DC=DomainDnsZones*') { "CN=MicrosoftDNS,$partition" } else { $partition })
+            $objets = @()
+            try { $objets = @(Get-ADObject -SearchBase $base -SearchScope OneLevel -LDAPFilter '(objectClass=dnsZone)' @script:ParamServeur) } catch { continue }
+            foreach ($o in $objets) {
+                $aces = @((ConvertFrom-ADRemedySddl (Get-ADRemedySddlAd ([string]$o.DistinguishedName))).Ace | Where-Object { $_.Sid -eq 'S-1-5-11' -and $_.Droits -match 'CC' })
+                if ($aces.Count -gt 0) { Write-ADRemedyConstat ([string]$o.Name) 'Utilisateurs authentifiés : création d''enregistrements' }
+            }
+        }
+    }
+}
+if ($Strategie -ne 'creation_enfant' -and $liste.Count -eq 0) { Write-ADRemedyInfo 'Aucune zone concernée.' }
+[% endblock %]

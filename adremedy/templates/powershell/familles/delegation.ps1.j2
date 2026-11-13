@@ -1,0 +1,65 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string[]]$Exclure = @()[% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER Exclure
+    Comptes (sAMAccountName) dont la délégation est justifiée et doit être conservée.
+[% endblock %]
+[% block corps %]
+$Strategie = [= cfg.strategie | ps_str =]
+$dcs = @(Get-ADRemedyControleurDomaine)
+$nomsDc = @()
+foreach ($dc in $dcs) { $nomsDc += [string]$dc.Name; $nomsDc += [string]$dc.HostName }
+
+function Test-ADRemedySpnDc([string]$Spn) {
+    $hote = (($Spn -split '/')[1] -split ':')[0]
+    return ($nomsDc | Where-Object { $_ -and $_ -ieq $hote }).Count -gt 0
+}
+
+switch ($Strategie) {
+    'contrainte_vers_dc' {
+        Write-ADRemedyTitre 'Délégations contraintes vers les contrôleurs de domaine'
+        $comptes = @(Get-ADObject -LDAPFilter '(msDS-AllowedToDelegateTo=*)' -Properties 'msDS-AllowedToDelegateTo', userAccountControl, sAMAccountName @script:ParamServeur)
+        foreach ($c in $comptes) {
+            $nom = [string]$c.sAMAccountName
+            $tous = @($c.'msDS-AllowedToDelegateTo')
+            $versDc = @($tous | Where-Object { Test-ADRemedySpnDc $_ })
+            if ($versDc.Count -eq 0) { continue }
+            $uac = [int64]$c.userAccountControl
+            $transition = (($uac -band 16777216) -ne 0)
+            if ([= cfg.transition_seulement | default(false) | ps =] -and -not $transition) { continue }
+            Write-ADRemedyConstat $nom ("délégation vers : {0}" -f ($versDc -join ', '))
+            if ($Exclure -contains $nom) { Write-ADRemedyLog -Cible $nom -Action 'Retirer la délégation' -Resultat 'Ignoré' -Message 'exclu'; continue }
+            $restants = @($tous | Where-Object { $versDc -notcontains $_ })
+            $remplacer = @{}
+            $effacer = @()
+            if ($restants.Count -gt 0) { $remplacer['msDS-AllowedToDelegateTo'] = [string[]]$restants } else { $effacer += 'msDS-AllowedToDelegateTo' }
+            if ($transition -and [= cfg.transition_seulement | default(false) | ps =]) { $remplacer['userAccountControl'] = [int]($uac -band (-bnot 16777216)) }
+            Invoke-ADRemedyAttribut -DN ([string]$c.DistinguishedName) -Remplacer $remplacer -Effacer $effacer -Action 'Retirer les SPN de contrôleurs de domaine de la délégation' -Cible $nom
+        }
+    }
+    'rbcd_sur_dc' {
+        Write-ADRemedyTitre 'Délégation basée sur les ressources (RBCD) configurée sur les DC'
+        foreach ($dc in $dcs) {
+            $o = Get-ADObject -Identity ([string]$dc.ComputerObjectDN) -Properties 'msDS-AllowedToActOnBehalfOfOtherIdentity' @script:ParamServeur
+            if ($null -eq $o.'msDS-AllowedToActOnBehalfOfOtherIdentity') { continue }
+            Write-ADRemedyConstat ([string]$dc.Name) 'attribut msDS-AllowedToActOnBehalfOfOtherIdentity renseigné : indicateur possible de compromission, à investiguer'
+            Invoke-ADRemedyAttribut -DN ([string]$dc.ComputerObjectDN) -Effacer @('msDS-AllowedToActOnBehalfOfOtherIdentity') -Action 'Vider la délégation RBCD' -Cible ([string]$dc.Name)
+        }
+    }
+    'non_contrainte' {
+        Write-ADRemedyTitre 'Comptes en délégation Kerberos non contrainte (hors contrôleurs de domaine)'
+        $comptes = @(Get-ADObject -LDAPFilter '(&(userAccountControl:1.2.840.113556.1.4.803:=524288)(!(userAccountControl:1.2.840.113556.1.4.803:=8192)))' -Properties userAccountControl, sAMAccountName @script:ParamServeur)
+        foreach ($c in $comptes) {
+            $nom = [string]$c.sAMAccountName
+            Write-ADRemedyConstat $nom 'délégation non contrainte : ce serveur peut réutiliser l''identité de tous ceux qui s''y connectent'
+            if ($Exclure -contains $nom) { Write-ADRemedyLog -Cible $nom -Action 'Retirer la délégation' -Resultat 'Ignoré' -Message 'exclu'; continue }
+            Invoke-ADRemedyAttribut -DN ([string]$c.DistinguishedName) -Remplacer @{ userAccountControl = [int](([int64]$c.userAccountControl) -band (-bnot 524288)) } -Action 'Retirer la délégation non contrainte' -Cible $nom
+        }
+        if ($comptes.Count -gt 0) {
+            Write-ADRemedyAlerte 'Si une application a besoin de déléguer (IIS vers SQL…), configurez une délégation CONTRAINTE vers les seuls services utiles.'
+        }
+    }
+}
+[% endblock %]

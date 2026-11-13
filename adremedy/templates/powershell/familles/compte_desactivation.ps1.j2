@@ -1,0 +1,14 @@
+[% extends 'script.ps1.j2' %]
+[% block corps %]
+$Rid = [= cfg.rid | ps_str =]
+
+Write-ADRemedyTitre 'Vérification du compte'
+$compte = Get-ADUser -Identity "$script:DomaineSid-$Rid" -Properties userAccountControl, sAMAccountName @script:ParamServeur
+$uac = [int64]$compte.userAccountControl
+if (($uac -band 2) -ne 0) {
+    Write-ADRemedyInfo "Le compte $($compte.sAMAccountName) est déjà désactivé : rien à corriger."
+} else {
+    Write-ADRemedyConstat ([string]$compte.sAMAccountName) 'compte actif'
+    Invoke-ADRemedyAttribut -DN ([string]$compte.DistinguishedName) -Remplacer @{ userAccountControl = [int]($uac -bor 2) } -Action 'Désactiver le compte' -Cible ([string]$compte.sAMAccountName)
+}
+[% endblock %]

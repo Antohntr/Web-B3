@@ -1,0 +1,35 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string[]]$Serveurs = @(),
+    [string[]]$Protocoles = @('SSL 2.0', 'SSL 3.0', 'TLS 1.0', 'TLS 1.1')[% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER Serveurs
+    Serveurs WSUS à durcir (par défaut : ceux du rapport et ceux déclarés dans les GPO WindowsUpdate).
+
+.PARAMETER Protocoles
+    Protocoles à désactiver côté serveur. Retirez « TLS 1.0 »/« TLS 1.1 » si d'anciens clients en dépendent encore.
+[% endblock %]
+[% block corps %]
+$liste = New-Object System.Collections.Generic.List[string]
+foreach ($s in $Serveurs) { $liste.Add($s) }
+foreach ($o in $ObjetsSignales) { if ($o.ContainsKey('WSUS') -and $o['WSUS']) { $liste.Add((([string]$o['WSUS']) -replace '^https?://', '' -replace '[:/].*$', '')) } }
+if ($liste.Count -eq 0) {
+    # Serveurs WSUS déclarés dans les GPO (valeur WUServer).
+    foreach ($g in (Get-ADRemedyGpoListe)) {
+        $v = Get-GPRegistryValue -Guid $g.Id -Domain $script:Domaine.DNSRoot -Key 'HKLM\Software\Policies\Microsoft\Windows\WindowsUpdate' -ValueName 'WUServer' -ErrorAction SilentlyContinue
+        if ($v -and $v.Value) { $liste.Add((([string]$v.Value) -replace '^https?://', '' -replace '[:/].*$', '')) }
+    }
+}
+$liste = @($liste | Where-Object { $_ } | Select-Object -Unique)
+if ($liste.Count -eq 0) { Write-ADRemedyInfo 'Aucun serveur WSUS identifié : précisez -Serveurs.' }
+foreach ($serveur in $liste) {
+    Write-ADRemedyTitre "Serveur WSUS $serveur : protocoles SCHANNEL"
+    foreach ($p in $Protocoles) {
+        $cle = "HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\$p\Server"
+        Invoke-ADRemedyRegistreDistant -Ordinateur $serveur -Cle $cle -Nom 'Enabled' -Type 'DWord' -Valeur 0
+        Invoke-ADRemedyRegistreDistant -Ordinateur $serveur -Cle $cle -Nom 'DisabledByDefault' -Type 'DWord' -Valeur 1
+    }
+}
+Write-ADRemedyAlerte 'Le serveur doit être redémarré pour appliquer les changements SCHANNEL. Vérifiez que TLS 1.2 est activé (et .NET configuré avec SchUseStrongCrypto=1).'
+[% endblock %]

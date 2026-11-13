@@ -1,0 +1,46 @@
+{% extends 'base.html' %}
+{% import '_macros.html' as m with context %}
+{% block titre %}Comparaison — {{ c.apres.domain.fqdn }}{% endblock %}
+{% block contenu %}
+<h1 class="titre-page">Évolution de <span class="mono">{{ c.apres.domain.fqdn or '?' }}</span></h1>
+<p class="discret">Avant : {{ c.avant.generation_date.strftime('%d/%m/%Y') if c.avant.generation_date else 'date inconnue' }} ({{ c.avant.source_file }}) · Après : {{ c.apres.generation_date.strftime('%d/%m/%Y') if c.apres.generation_date else 'date inconnue' }} ({{ c.apres.source_file }})</p>
+{% for a in c.alertes %}<p class="alerte alerte--attention" role="alert">{{ a }}</p>{% endfor %}
+
+<section class="carte">
+  <h2>Scores</h2>
+  <div class="tableau-defilant">
+  <table class="tableau">
+    <thead><tr><th scope="col">Catégorie</th><th scope="col">Avant</th><th scope="col">Après</th><th scope="col">Évolution</th></tr></thead>
+    <tbody>
+    {% for s in c.scores %}
+      <tr><th scope="row">{{ s.libelle }}</th><td>{{ s.avant }}</td><td>{{ s.apres }}</td>
+        <td class="{{ 'gain' if s.ecart < 0 else ('perte' if s.ecart > 0 else '') }}">{% if s.ecart < 0 %}{{ s.ecart }} (amélioration){% elif s.ecart > 0 %}+{{ s.ecart }} (dégradation){% else %}inchangé{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+{% macro tableau_regles(liste, titre, vide, colonne) %}
+<section class="carte">
+  <h2>{{ titre }} ({{ liste|length }})</h2>
+  {% if liste %}
+  <div class="tableau-defilant">
+  <table class="tableau">
+    <thead><tr><th scope="col">Règle</th><th scope="col">Titre</th><th scope="col">Catégorie</th><th scope="col">Points</th></tr></thead>
+    <tbody>
+    {% for l in liste %}
+      <tr><td class="mono">{{ l.risk_id }}</td><td>{{ l.titre }}</td><td>{{ l.categorie }}</td>
+        <td>{% if colonne == 'avant' %}{{ l.points_avant }}{% elif colonne == 'apres' %}{{ l.points_apres }}{% else %}{{ l.points_avant }} → {{ l.points_apres }}{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="vide">{{ vide }}</p>{% endif %}
+</section>
+{% endmacro %}
+{{ tableau_regles(c.corrigees, 'Failles corrigées', 'Aucune faille corrigée entre les deux rapports.', 'avant') }}
+{{ tableau_regles(c.nouvelles, 'Nouvelles failles', 'Aucune nouvelle faille.', 'apres') }}
+{{ tableau_regles(c.persistantes, 'Failles toujours présentes', 'Plus aucune faille du premier rapport.', 'les deux') }}
+<p><a href="{{ url_for('site.comparer_formulaire') }}">Nouvelle comparaison</a></p>
+{% endblock %}

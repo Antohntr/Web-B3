@@ -1,0 +1,123 @@
+{% extends 'base.html' %}
+{% import '_macros.html' as m with context %}
+{% block titre %}{{ a.rule.risk_id }} — {{ a.fiche.titre }}{% endblock %}
+{% block body_attrs %} data-suivi="{{ rapport.domain.fqdn }}|{{ rapport.generation_date.isoformat() if rapport.generation_date else analyse.nom_fichier }}"{% endblock %}
+{% block contenu %}
+{% include '_bandeau.html' %}
+
+<p class="fil"><a href="{{ url_for('site.plan_semaines', semaine=a.semaine) }}"><span aria-hidden="true">←</span> {{ 'Projets structurants' if a.semaine == 5 else 'Semaine ' ~ a.semaine }}</a> · action {{ position }} sur {{ total_semaine }}</p>
+
+<header class="tete-action">
+  <p class="tete-action__sur"><span class="mono">{{ a.rule.risk_id }}</span> · {{ a.rule.category_label }} · {{ a.rule.points }} point{{ 's' if a.rule.points > 1 }} PingCastle</p>
+  <h1>{{ a.fiche.titre }}</h1>
+  <p class="badges">{{ m.badge_gravite(a.gravite) }} {{ m.badge_impact(a.fiche.impact) }} {{ m.badge_effort(a.fiche.effort) }} {{ m.badge_mode(a.fiche.mode) }}</p>
+</header>
+
+<div class="grille-plan">
+  <div class="fiche">
+    {% if a.rule.rationale %}
+    <section class="constat" aria-labelledby="constat-titre">
+      <h2 id="constat-titre">Constat du rapport</h2>
+      <p class="mono">{{ a.rule.rationale }}</p>
+      {% if a.rule.points == 0 %}<p class="carte-action__note">0 point au score, mais faille réelle.</p>{% endif %}
+    </section>
+    {% endif %}
+
+    {% if a.rule.details %}
+    <section aria-labelledby="objets-titre">
+      <h2 id="objets-titre">Objets signalés ({{ a.rule.details|length }})</h2>
+      <ul class="objets mono">{% for d in a.rule.details[:20] %}<li>{{ d }}</li>{% endfor %}</ul>
+      {% if a.rule.details|length > 20 %}
+      <details><summary>Afficher les {{ a.rule.details|length - 20 }} autres</summary>
+        <ul class="objets mono">{% for d in a.rule.details[20:] %}<li>{{ d }}</li>{% endfor %}</ul>
+      </details>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    <section aria-labelledby="danger-titre">
+      <h2 id="danger-titre">Pourquoi c'est dangereux</h2>
+      <p>{{ a.fiche.danger }}</p>
+    </section>
+
+    <section aria-labelledby="etapes-titre">
+      <h2 id="etapes-titre">Étapes de remédiation</h2>
+      <ol class="liste-etapes">{% for e in a.fiche.actions %}<li>{{ e }}</li>{% endfor %}</ol>
+    </section>
+
+    {% if a.fiche.precautions %}
+    <section class="alerte alerte--attention" aria-labelledby="prec-titre">
+      <h2 id="prec-titre">Précautions</h2>
+      <ul>{% for p in a.fiche.precautions %}<li>{{ p }}</li>{% endfor %}</ul>
+    </section>
+    {% endif %}
+
+    <section class="script" aria-labelledby="script-titre">
+      <h2 id="script-titre">Script PowerShell</h2>
+      <p><span class="mono">{{ script.nom_fichier }}</span> · {{ LABELS[a.fiche.mode] }}{% if irreversible %} · <strong>contient une action irréversible</strong>{% endif %}</p>
+
+      <fieldset class="bascule" data-bascule>
+        <legend>Mode d'exécution</legend>
+        <label><input type="radio" name="mode-script" value="simulation" checked> Simulation</label>
+        <label><input type="radio" name="mode-script" value="execution"> Exécution</label>
+        <label><input type="radio" name="mode-script" value="restauration"> Retour arrière</label>
+      </fieldset>
+
+      <div data-panneau="simulation">
+        <p>Par défaut, le script <strong>ne modifie rien</strong> : il interroge l'annuaire et affiche ce qu'il ferait.</p>
+        <pre class="commande" id="cmd-simulation">PS&gt; .\{{ script.nom_fichier }}</pre>
+        <button class="bouton bouton--secondaire" type="button" data-copier="cmd-simulation">Copier la commande</button>
+      </div>
+      <div data-panneau="execution">
+        {% if a.fiche.mode == 'assiste' or irreversible %}
+        <p class="alerte alerte--attention">{% if irreversible %}Ce script contient une action <strong>irréversible</strong> : elle ne pourra pas être annulée par le retour arrière. {% endif %}Le script demandera de taper <strong>OUI</strong> avant d'appliquer. Lisez les précautions et testez d'abord en simulation.</p>
+        {% else %}
+        <p>Applique les corrections, journalise chaque action et sauvegarde l'état d'origine dans <span class="mono">C:\Logs_Remediation_AD\</span>.</p>
+        {% endif %}
+        <pre class="commande" id="cmd-execution">PS&gt; .\{{ script.nom_fichier }} -Executer</pre>
+        <button class="bouton bouton--secondaire" type="button" data-copier="cmd-execution">Copier la commande</button>
+      </div>
+      <div data-panneau="restauration">
+        <p>Annule les modifications à partir de la sauvegarde produite par l'exécution (fichier <span class="mono">*_sauvegarde.json</span>).</p>
+        <pre class="commande" id="cmd-restauration">PS&gt; .\{{ script.nom_fichier }} -Restaurer "C:\Logs_Remediation_AD\{{ script.nom_fichier[10:-4] }}\&lt;date&gt;_sauvegarde.json" -Executer</pre>
+        <button class="bouton bouton--secondaire" type="button" data-copier="cmd-restauration">Copier la commande</button>
+      </div>
+
+      <p class="actions-ligne"><a class="bouton bouton--principal" href="{{ url_for('site.action_script', ordre=a.ordre) }}" download>Télécharger le script .ps1</a></p>
+      <details class="code">
+        <summary>Lire le script complet ({{ script.contenu.count('\n') + 1 }} lignes)</summary>
+        <pre id="script-complet"><code>{{ script.contenu }}</code></pre>
+        <button class="bouton bouton--secondaire" type="button" data-copier="script-complet">Copier le script</button>
+      </details>
+    </section>
+  </div>
+
+  <aside class="colonne" aria-label="Contexte de l'action">
+    <section class="carte">
+      <h2 class="carte__titre-petit">Pourquoi {{ 'dans les projets' if a.semaine == 5 else 'en semaine ' ~ a.semaine }}</h2>
+      <p>{{ a.justification }}</p>
+    </section>
+    <section class="carte">
+      <h2 class="carte__titre-petit">Vérifier la correction</h2>
+      <p>{{ a.fiche.verification }}</p>
+    </section>
+    {% if info.anssi or info.mitre_techniques or liens %}
+    <section class="carte carte--discrete">
+      <h2 class="carte__titre-petit">Références</h2>
+      <ul class="references">
+        {% for x in info.anssi or [] %}<li>Point de contrôle ANSSI <span class="mono">{{ x }}</span></li>{% endfor %}
+        {% for x in info.mitre_techniques or [] %}<li>MITRE ATT&amp;CK : {{ x }}</li>{% endfor %}
+        {% for l in liens %}<li><a href="{{ l }}" rel="noopener noreferrer" target="_blank">{{ l|replace('https://', '')|truncate(48, true, '…') }}</a></li>{% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+    <section class="carte">
+      <label class="case"><input type="checkbox" data-fait="{{ a.rule.risk_id }}"> Marquer comme fait</label>
+      <nav class="suite" aria-label="Actions voisines">
+        {% if suivante %}<a class="bouton bouton--principal bouton--plein" href="{{ url_for('site.action', ordre=suivante.ordre) }}">Action suivante<span class="visuellement-cache"> : {{ suivante.rule.risk_id }}</span></a>{% endif %}
+        {% if precedente %}<a href="{{ url_for('site.action', ordre=precedente.ordre) }}">Action précédente</a>{% endif %}
+      </nav>
+    </section>
+  </aside>
+</div>
+{% endblock %}

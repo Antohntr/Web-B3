@@ -1,0 +1,555 @@
+# Paramètres des scripts PowerShell générés (jalon 3).
+#
+# familles : description affichée dans l'aide de chaque script.
+# regles   : paramètres propres à chaque règle, lus par le modèle de sa famille
+#            (adremedy/templates/powershell/familles/<famille>.ps1.j2).
+#            irreversible: true  => confirmation renforcée et pas de retour arrière possible.
+#
+# Un test vérifie que les 187 règles ont une entrée et que chaque script se génère.
+
+familles:
+  acl: {description: "retire les permissions dangereuses (ACE) d'objets Active Directory, avec sauvegarde du descripteur de sécurité d'origine."}
+  acl_fichier: {description: "retire les droits d'écriture des groupes « tout le monde » sur des fichiers déployés (SYSVOL, partages)."}
+  acl_gpo: {description: "retire aux groupes « tout le monde » le droit de modifier une GPO, en conservant son application."}
+  acl_proprietaire: {description: "redonne la propriété des objets concernés au groupe Admins du domaine."}
+  compte_admin_natif: {description: "diagnostique l'usage du compte Administrateur intégré (connexions, mot de passe)."}
+  compte_attribut: {description: "corrige ou efface un attribut de compte (adminCount, groupe principal, attributs de mot de passe…)."}
+  compte_desactivation: {description: "désactive le compte concerné."}
+  compte_enctypes: {description: "active le chiffrement Kerberos AES sur les comptes de service."}
+  compte_mdp_reset: {description: "impose le changement de mot de passe des comptes concernés à leur prochaine connexion."}
+  compte_spn: {description: "retire les SPN des comptes administrateurs exposés au Kerberoasting."}
+  compte_uac: {description: "corrige un drapeau de sécurité du compte (attribut userAccountControl)."}
+  comptes_inactifs: {description: "désactive les comptes inactifs et les marque d'une description datée."}
+  dc_maintenance: {description: "diagnostique l'état des contrôleurs de domaine (mises à jour, sauvegardes, réplication, sites)."}
+  dc_registre: {description: "durcit la configuration des contrôleurs de domaine par une GPO dédiée, après diagnostic de chaque DC."}
+  delegation: {description: "supprime les délégations Kerberos dangereuses (non contraintes ou vers les contrôleurs de domaine)."}
+  dns_zone: {description: "sécurise la configuration des zones DNS intégrées à Active Directory."}
+  domaine_attribut: {description: "corrige un paramètre de sécurité porté par l'objet domaine."}
+  dsheuristics: {description: "corrige un caractère de l'attribut dSHeuristics (paramètre de forêt)."}
+  foret: {description: "active ou vérifie une fonctionnalité de la forêt (corbeille AD, niveaux fonctionnels)."}
+  gpo_audit: {description: "crée une GPO de stratégie d'audit avancée pour les contrôleurs de domaine."}
+  gpo_droits: {description: "corrige les attributions de droits utilisateur (User Rights Assignment) des GPO."}
+  gpo_groupes_locaux: {description: "retire les groupes « tout le monde » des groupes locaux sensibles définis par GPO."}
+  gpo_parametre: {description: "applique le paramètre de sécurité attendu par une GPO dédiée, liée et appliquée (enforced)."}
+  gpo_pare_feu: {description: "crée par GPO des règles de pare-feu sortantes bloquant Internet aux moteurs de script."}
+  gpo_preferences: {description: "associe les fichiers de script au Bloc-notes par une préférence de GPO."}
+  gpo_preferences_mdp: {description: "recherche les mots de passe stockés dans les préférences de GPO et supprime les éléments concernés."}
+  gpo_registre: {description: "applique une valeur de registre de durcissement par une GPO dédiée."}
+  groupe_membres: {description: "retire ou ajoute des membres dans un groupe sensible, avec sauvegarde de chaque changement."}
+  groupe_revue: {description: "exporte la revue complète des comptes privilégiés pour validation."}
+  info: {description: "diagnostique la situation et exporte les objets concernés pour une correction manuelle."}
+  krbtgt: {description: "renouvelle le mot de passe du compte krbtgt en contrôlant la réplication et le délai de 10 heures."}
+  laps: {description: "vérifie et déploie Windows LAPS (schéma, permissions, GPO)."}
+  os_obsolete: {description: "inventorie les ordinateurs sous un système non supporté et exporte la liste."}
+  ou_protection: {description: "active la protection contre la suppression accidentelle des unités d'organisation."}
+  pki: {description: "corrige les modèles de certificats et l'inscription web de l'autorité de certification."}
+  pki_certificat_gpo: {description: "retire des GPO les certificats utilisant un algorithme ou une clé faible."}
+  politique_mdp: {description: "corrige la politique de mot de passe (GPO du domaine ou stratégie affinée)."}
+  rodc: {description: "corrige la configuration de réplication des secrets des contrôleurs en lecture seule (RODC)."}
+  serveur_registre: {description: "corrige une valeur de registre sur un serveur précis via WinRM."}
+  service_dc: {description: "désactive un service inutile sur les contrôleurs de domaine (immédiatement et par GPO)."}
+  sidhistory: {description: "supprime les valeurs SIDHistory dangereuses ou obsolètes."}
+  trust: {description: "durcit ou supprime une relation d'approbation."}
+
+regles:
+  # ---------------------------------------------------------------- compte_uac
+  P-Delegated:
+    filtre: "(&(objectCategory=person)(objectClass=user)(adminCount=1)(!(userAccountControl:1.2.840.113556.1.4.803:=1048576)))"
+    drapeau: 1048576
+    operation: ajouter
+    admins_seulement: true
+    libelle: "Cocher « compte sensible, ne peut pas être délégué »"
+  S-C-Reversible:
+    filtre: "(&(objectCategory=computer)(userAccountControl:1.2.840.113556.1.4.803:=128))"
+    drapeau: 128
+    operation: retirer
+    libelle: "Retirer le chiffrement réversible du mot de passe"
+  S-DesEnabled:
+    filtre: "(&(|(objectCategory=person)(objectCategory=computer))(|(userAccountControl:1.2.840.113556.1.4.803:=2097152)(msDS-SupportedEncryptionTypes:1.2.840.113556.1.4.804:=3)))"
+    drapeau: 2097152
+    operation: retirer
+    enctypes_retirer: 3
+    libelle: "Retirer Kerberos DES (USE_DES_KEY_ONLY et types DES)"
+  S-NoPreAuth:
+    filtre: "(&(objectCategory=person)(objectClass=user)(userAccountControl:1.2.840.113556.1.4.803:=4194304))"
+    drapeau: 4194304
+    operation: retirer
+    libelle: "Exiger la pré-authentification Kerberos"
+  S-NoPreAuthAdmin:
+    filtre: "(&(objectCategory=person)(objectClass=user)(userAccountControl:1.2.840.113556.1.4.803:=4194304))"
+    drapeau: 4194304
+    operation: retirer
+    admins_seulement: true
+    libelle: "Exiger la pré-authentification Kerberos (compte administrateur)"
+  S-PwdNeverExpires:
+    filtre: "(&(objectCategory=person)(objectClass=user)(userAccountControl:1.2.840.113556.1.4.803:=65536)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))"
+    drapeau: 65536
+    operation: retirer
+    exclure_spn: true
+    libelle: "Retirer « le mot de passe n'expire jamais »"
+  S-PwdNotRequired:
+    filtre: "(&(|(objectCategory=person)(objectCategory=computer))(userAccountControl:1.2.840.113556.1.4.803:=32)(!(userAccountControl:1.2.840.113556.1.4.803:=2048)))"
+    drapeau: 32
+    operation: retirer
+    libelle: "Exiger un mot de passe (retirer PASSWD_NOTREQD)"
+  S-Reversible:
+    filtre: "(&(objectCategory=person)(objectClass=user)(userAccountControl:1.2.840.113556.1.4.803:=128))"
+    drapeau: 128
+    operation: retirer
+    libelle: "Retirer le chiffrement réversible du mot de passe"
+
+  # ----------------------------------------------------------- compte_attribut
+  A-AdminSDHolder: {strategie: admincount_orphelin, libelle: "Effacer adminCount"}
+  A-SmartCardRequired: {strategie: carte_puce_regenerer, jours_maximum: 40, libelle: "Régénérer le secret caché du compte carte à puce"}
+  A-UnixPwd:
+    strategie: effacer
+    filtre: "(&(objectCategory=person)(|(unixUserPassword=*)(userPassword=*)))"
+    attributs: [unixUserPassword, userPassword]
+    secrets: true
+    irreversible: true
+    libelle: "Effacer unixUserPassword et userPassword"
+  P-AdminEmailOn:
+    strategie: effacer
+    filtre: "(&(objectCategory=person)(mail=*))"
+    attributs: [mail]
+    admins_seulement: true
+    libelle: "Effacer l'adresse e-mail du compte administrateur"
+  S-C-PrimaryGroup:
+    strategie: groupe_principal
+    filtre: "(&(objectCategory=computer)(!(primaryGroupID=515))(!(&(primaryGroupID=516)(userAccountControl:1.2.840.113556.1.4.803:=8192)))(!(&(primaryGroupID=521)(userAccountControl:1.2.840.113556.1.4.803:=67108864))))"
+    groupe_defaut: 515
+    libelle: "Rétablir le groupe principal par défaut"
+  S-PrimaryGroup:
+    strategie: groupe_principal
+    filtre: "(&(objectCategory=person)(objectClass=user)(!(primaryGroupID=513))(!(primaryGroupID=514)))"
+    groupe_defaut: 513
+    libelle: "Rétablir le groupe principal par défaut"
+
+  # ------------------------------------------------------ comptes divers
+  A-Guest: {rid: "501"}
+  S-AesNotEnabled: {}
+  P-AdminPwdTooOld: {strategie: admins_anciens, jours: 1095, irreversible: true}
+  P-RODCAdminRevealed: {strategie: rodc_reveles, irreversible: true}
+  P-Kerberoasting: {}
+  P-AdminLogin: {}
+  S-Inactive: {type: utilisateur, jours: 90}
+  S-C-Inactive: {type: ordinateur, jours: 180}
+
+  # ------------------------------------------------------------ groupe_membres
+  A-PreWin2000Anonymous: {groupes: [S-1-5-32-554], operation: retirer, sids_retirer: [S-1-1-0, S-1-5-7], redemarrage: true}
+  A-PreWin2000AuthenticatedUsers: {groupes: [S-1-5-32-554], operation: retirer, sids_retirer: [S-1-5-11], redemarrage: true}
+  A-PreWin2000Other: {groupes: [S-1-5-32-554], operation: vider, sids_garder: [S-1-5-11, S-1-1-0, S-1-5-7], redemarrage: true}
+  P-DNSAdmin: {nom_groupe: DnsAdmins, operation: vider}
+  P-Inactive:
+    groupes: ["{domaine}-512", "{domaine}-518", "{domaine}-519", S-1-5-32-544, S-1-5-32-548, S-1-5-32-549, S-1-5-32-550, S-1-5-32-551]
+    operation: retirer_inactifs
+    jours: 90
+  P-OperatorsEmpty: {groupes: [S-1-5-32-548, S-1-5-32-549, S-1-5-32-550, S-1-5-32-551], operation: vider}
+  P-ProtectedUsers: {groupes: ["{domaine}-525"], operation: ajouter, selection: admins_humains}
+  P-RODCAllowedGroup: {groupes: ["{domaine}-571"], operation: vider}
+  P-RODCDeniedGroup:
+    groupes: ["{domaine}-572"]
+    operation: ajouter
+    sids_retirer: ["{domaine}-512", "{domaine}-518", "{domaine}-519", "{domaine}-517", "{domaine}-516", "{domaine}-520", "{domaine}-521", "{domaine}-502"]
+  P-SchemaAdmin: {groupes: ["{domaine}-518"], operation: vider}
+  P-ServiceDomainAdmin: {groupes: ["{domaine}-512"], operation: retirer_mdp_permanent}
+  P-AdminNum: {}
+
+  # ---------------------------------------------------------------- delegation
+  P-DelegationDCa2d2: {strategie: contrainte_vers_dc}
+  P-DelegationDCt2a4d: {strategie: contrainte_vers_dc, transition_seulement: true}
+  P-DelegationDCsourcedeleg: {strategie: rbcd_sur_dc}
+  P-UnconstrainedDelegation: {strategie: non_contrainte}
+
+  # ---------------------------------------------- domaine_attribut, ou, krbtgt
+  S-ADRegistration:
+    attribut: ms-DS-MachineAccountQuota
+    valeur: 0
+    alerte: "Les utilisateurs ne peuvent plus joindre de postes : déléguez le droit « Créer des objets ordinateur » sur l'OU des postes à un groupe de techniciens."
+  A-SmartCardPwdRotation: {attribut: msDS-ExpirePasswordsOnSmartCardOnlyAccounts, valeur: true, niveau_minimum: "2016"}
+  P-UnprotectedOU: {}
+  A-Krbtgt: {irreversible: true}
+
+  # ------------------------------------------------------------- gpo_parametre
+  A-AnonymousAuthorizedGPO:
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa', Nom: RestrictAnonymous, Type: DWord, Valeur: 1}
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa', Nom: RestrictAnonymousSAM, Type: DWord, Valeur: 1}
+  A-AuditPowershell:
+    valeurs:
+      - {Cle: 'HKLM\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging', Nom: EnableScriptBlockLogging, Type: DWord, Valeur: 1}
+      - {Cle: 'HKLM\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ModuleLogging', Nom: EnableModuleLogging, Type: DWord, Valeur: 1}
+      - {Cle: 'HKLM\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ModuleLogging\ModuleNames', Nom: '*', Type: String, Valeur: '*'}
+    alerte: "Augmentez la taille du journal « Microsoft-Windows-PowerShell/Operational » (par exemple 100 Mo) : il grossit vite."
+  A-DCRefuseComputerPwdChange:
+    cible: DC
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters', Nom: RefusePasswordChange, Type: DWord, Valeur: 0}
+  A-HardenedPaths:
+    valeurs:
+      - {Cle: 'HKLM\SOFTWARE\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths', Nom: '\\*\SYSVOL', Type: String, Valeur: 'RequireMutualAuthentication=1, RequireIntegrity=1'}
+      - {Cle: 'HKLM\SOFTWARE\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths', Nom: '\\*\NETLOGON', Type: String, Valeur: 'RequireMutualAuthentication=1, RequireIntegrity=1'}
+  A-LDAPSigningDisabled:
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\LDAP', Nom: LDAPClientIntegrity, Type: DWord, Valeur: 1}
+  A-LMHashAuthorized:
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa', Nom: NoLMHash, Type: DWord, Valeur: 1}
+    alerte: "Les empreintes LM déjà stockées disparaissent au prochain changement de mot de passe de chaque compte."
+  A-LimitBlankPasswordUse:
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa', Nom: LimitBlankPasswordUse, Type: DWord, Valeur: 1}
+  A-NoGPOLLMNR:
+    valeurs:
+      - {Cle: 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient', Nom: EnableMulticast, Type: DWord, Valeur: 0}
+    alerte: "Désactivez aussi NetBIOS sur TCP/IP (option DHCP 001 ou réglage de la carte réseau) : il permet la même attaque."
+  A-SMB2SignatureNotEnabled:
+    cible: DC
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters', Nom: EnableSecuritySignature, Type: DWord, Valeur: 1}
+  A-SMB2SignatureNotRequired:
+    cible: DC
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters', Nom: RequireSecuritySignature, Type: DWord, Valeur: 1}
+    alerte: "Vérifiez d'abord que les vieux clients SMB (copieurs, NAS) n'accèdent pas à SYSVOL/NETLOGON : ils seraient refusés."
+  P-RecoveryModeUnprotected:
+    valeurs:
+      - {Cle: 'HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Setup\RecoveryConsole', Nom: SecurityLevel, Type: DWord, Valeur: 0}
+  S-DefenderASR:
+    valeurs:
+      - {Cle: 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR', Nom: ExploitGuard_ASR_Rules, Type: DWord, Valeur: 1}
+      - {Cle: 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules', Nom: 9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2, Type: String, Valeur: '2'}
+      - {Cle: 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules', Nom: d4f940ab-401b-4efc-aadc-ad5f3c50688a, Type: String, Valeur: '2'}
+      - {Cle: 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules', Nom: be9ba2d9-53ea-4cdc-84e5-9b1eeee46550, Type: String, Valeur: '2'}
+      - {Cle: 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules', Nom: 5beb7efe-fd9a-4556-801d-275e5ffc04cc, Type: String, Valeur: '2'}
+      - {Cle: 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules', Nom: 3b576869-a4ec-4529-8536-b80a7769e899, Type: String, Valeur: '2'}
+      - {Cle: 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules', Nom: 75668c1f-73b5-4cf0-bb93-3ecf5cb7cc84, Type: String, Valeur: '2'}
+    alerte: "Les règles ASR sont déployées en mode AUDIT (valeur 2). Après 2 semaines d'analyse des événements 1121/1122, passez-les à 1 (blocage)."
+  S-KerberosArmoring:
+    valeurs:
+      - {Cle: 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters', Nom: EnableCbacAndArmor, Type: DWord, Valeur: 1}
+  S-KerberosArmoringDC:
+    cible: DC
+    valeurs:
+      - {Cle: 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\KDC\Parameters', Nom: EnableCbacAndArmor, Type: DWord, Valeur: 1}
+      - {Cle: 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\KDC\Parameters', Nom: CbacAndArmorLevel, Type: DWord, Valeur: 1}
+  S-OldNtlm:
+    cible: DC
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa', Nom: LmCompatibilityLevel, Type: DWord, Valeur: 5}
+    alerte: "AVANT d'appliquer : auditez 2 semaines les connexions NTLMv1 (événement 4624, « Package Name (NTLM only) : NTLM V1 ») et corrigez les équipements concernés. Commencez par lier la GPO à une OU de test (-CibleLien)."
+  S-PwdLastSet-45:
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters', Nom: DisablePasswordChange, Type: DWord, Valeur: 0}
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters', Nom: MaximumPasswordAge, Type: DWord, Valeur: 30}
+  S-PwdLastSet-90:
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters', Nom: DisablePasswordChange, Type: DWord, Valeur: 0}
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters', Nom: MaximumPasswordAge, Type: DWord, Valeur: 30}
+    alerte: "Les ordinateurs qui ne changent toujours pas leur mot de passe sont éteints, hors domaine ou non Windows : vérifiez-les un par un."
+  S-PwdLastSet-DC:
+    cible: DC
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters', Nom: DisablePasswordChange, Type: DWord, Valeur: 0}
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters', Nom: MaximumPasswordAge, Type: DWord, Valeur: 30}
+  S-TerminalServicesGPO:
+    valeurs:
+      - {Cle: 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services', Nom: MaxDisconnectionTime, Type: DWord, Valeur: 7200000}
+      - {Cle: 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services', Nom: MaxIdleTime, Type: DWord, Valeur: 14400000}
+  S-WSUS-HTTP:
+    diagnostic_seulement: true
+    valeurs:
+      - {Cle: 'HKLM\Software\Policies\Microsoft\Windows\WindowsUpdate', Nom: WUServer, Type: String, Valeur: 'https://<serveur-wsus>:8531'}
+  S-WSUS-NoPinning:
+    valeurs:
+      - {Cle: 'HKLM\Software\Policies\Microsoft\Windows\WindowsUpdate', Nom: DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection, Type: DWord, Valeur: 0}
+  S-WSUS-UserProxy:
+    valeurs:
+      - {Cle: 'HKLM\Software\Policies\Microsoft\Windows\WindowsUpdate', Nom: SetProxyBehaviorForUpdateDetection, Type: DWord, Valeur: 0}
+
+  # --------------------------------------------------------------- dc_registre
+  A-DCLdapSign:
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\NTDS\Parameters', Nom: LDAPServerIntegrity, Type: DWord, Valeur: 2}
+    valeurs_audit:
+      - {Portee: dc, Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\NTDS\Diagnostics', Nom: '16 LDAP Interface Events', Type: DWord, Valeur: 2}
+    evenements:
+      - {Journal: 'Directory Service', Id: 2889, Description: "liaison LDAP non signée (le client est cité dans l'événement)"}
+      - {Journal: 'Directory Service', Id: 2887, Description: "synthèse des liaisons LDAP non signées"}
+  A-DCLdapsChannelBinding:
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\NTDS\Parameters', Nom: LdapEnforceChannelBinding, Type: DWord, Valeur: 1}
+    valeurs_audit:
+      - {Portee: dc, Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\NTDS\Diagnostics', Nom: '16 LDAP Interface Events', Type: DWord, Valeur: 2}
+    evenements:
+      - {Journal: 'Directory Service', Id: 3039, Description: "client LDAPS incompatible avec la liaison de canal"}
+    alerte: "Le niveau 1 refuse les clients qui annoncent la liaison de canal sans la respecter. Passez à 2 (toujours exiger) une fois tous les clients mis à jour."
+  A-DCLdapsProtocol:
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\SSL 2.0\Server', Nom: Enabled, Type: DWord, Valeur: 0}
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\SSL 2.0\Server', Nom: DisabledByDefault, Type: DWord, Valeur: 1}
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\SSL 3.0\Server', Nom: Enabled, Type: DWord, Valeur: 0}
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\SSL 3.0\Server', Nom: DisabledByDefault, Type: DWord, Valeur: 1}
+    redemarrage: true
+  A-DCLdapsProtocolAdvanced:
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.0\Server', Nom: Enabled, Type: DWord, Valeur: 0}
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.0\Server', Nom: DisabledByDefault, Type: DWord, Valeur: 1}
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.1\Server', Nom: Enabled, Type: DWord, Valeur: 0}
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.1\Server', Nom: DisabledByDefault, Type: DWord, Valeur: 1}
+    redemarrage: true
+    alerte: "Vérifiez que les applications qui interrogent l'annuaire en LDAPS (Java ancien, appliances) gèrent TLS 1.2."
+  A-DC-Coerce:
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0', Nom: RestrictSendingNTLMTraffic, Type: DWord, Valeur: 2}
+    valeurs_audit:
+      - {Portee: gpo, Cle: 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0', Nom: RestrictSendingNTLMTraffic, Type: DWord, Valeur: 1}
+    evenements:
+      - {Journal: 'Microsoft-Windows-NTLM/Operational', Id: 8001, Description: "authentification NTLM sortante du DC (qui serait bloquée)"}
+    alerte: "Corrigez aussi les cibles de relais : inscription web de la PKI (A-CertEnrollHttp), signature LDAP et SMB."
+  S-SMB-v1:
+    valeurs:
+      - {Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters', Nom: SMB1, Type: DWord, Valeur: 0}
+    valeurs_audit:
+      - {Portee: dc, Cle: 'HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters', Nom: AuditSmb1Access, Type: DWord, Valeur: 1}
+    evenements:
+      - {Journal: 'Microsoft-Windows-SMBServer/Audit', Id: 3000, Description: "client utilisant encore SMBv1"}
+    smb1: true
+    redemarrage: true
+
+  # ---------------------------------------------------------- service_dc, etc.
+  A-DC-Spooler:
+    service: Spooler
+    alerte: "Le nettoyage automatique des imprimantes publiées (printer pruning) n'est plus assuré : rarement utilisé."
+  A-DC-WebClient: {service: WebClient}
+  A-NoNetSessionHardening:
+    cle: 'HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\DefaultSecurity'
+    nom: SrvsvcSessionInfo
+    sddl: 'O:BAG:SYD:(A;;0x1;;;IU)(A;;0x1;;;SU)(A;;0x1;;;S-1-5-3)(A;;0x1;;;BA)(A;;0x1;;;SO)(A;;0x1;;;PU)'
+    alerte: "Le réglage (équivalent de NetCease) s'applique après redémarrage du service Serveur (LanmanServer) ou de la machine."
+  A-AuditDC:
+    sous_categories:
+      - {Nom: 'Audit Credential Validation', Guid: '{0CCE923F-69AE-11D9-BED3-505054503030}', Valeur: 3}
+      - {Nom: 'Audit Kerberos Authentication Service', Guid: '{0CCE9242-69AE-11D9-BED3-505054503030}', Valeur: 3}
+      - {Nom: 'Audit Kerberos Service Ticket Operations', Guid: '{0CCE9240-69AE-11D9-BED3-505054503030}', Valeur: 3}
+      - {Nom: 'Audit Computer Account Management', Guid: '{0CCE9236-69AE-11D9-BED3-505054503030}', Valeur: 1}
+      - {Nom: 'Audit Security Group Management', Guid: '{0CCE9237-69AE-11D9-BED3-505054503030}', Valeur: 1}
+      - {Nom: 'Audit User Account Management', Guid: '{0CCE9235-69AE-11D9-BED3-505054503030}', Valeur: 3}
+      - {Nom: 'Audit Other Account Management Events', Guid: '{0CCE923A-69AE-11D9-BED3-505054503030}', Valeur: 1}
+      - {Nom: 'Audit Directory Service Access', Guid: '{0CCE923B-69AE-11D9-BED3-505054503030}', Valeur: 3}
+      - {Nom: 'Audit Directory Service Changes', Guid: '{0CCE923C-69AE-11D9-BED3-505054503030}', Valeur: 1}
+      - {Nom: 'Audit Logon', Guid: '{0CCE9215-69AE-11D9-BED3-505054503030}', Valeur: 3}
+      - {Nom: 'Audit Logoff', Guid: '{0CCE9216-69AE-11D9-BED3-505054503030}', Valeur: 1}
+      - {Nom: 'Audit Account Lockout', Guid: '{0CCE9217-69AE-11D9-BED3-505054503030}', Valeur: 2}
+      - {Nom: 'Audit Special Logon', Guid: '{0CCE921B-69AE-11D9-BED3-505054503030}', Valeur: 1}
+      - {Nom: 'Audit Audit Policy Change', Guid: '{0CCE922F-69AE-11D9-BED3-505054503030}', Valeur: 3}
+      - {Nom: 'Audit Authentication Policy Change', Guid: '{0CCE9230-69AE-11D9-BED3-505054503030}', Valeur: 1}
+      - {Nom: 'Audit Sensitive Privilege Use', Guid: '{0CCE9228-69AE-11D9-BED3-505054503030}', Valeur: 3}
+      - {Nom: 'Audit Security System Extension', Guid: '{0CCE9211-69AE-11D9-BED3-505054503030}', Valeur: 1}
+      - {Nom: 'Audit Process Creation', Guid: '{0CCE922B-69AE-11D9-BED3-505054503030}', Valeur: 1}
+
+  # ---------------------------------------------------------------- gpo_droits
+  P-LoginDCEveryone: {strategie: retirer_larges, privileges: [SeInteractiveLogonRight, SeRemoteInteractiveLogonRight]}
+  P-PrivilegeEveryone:
+    strategie: retirer_larges
+    privileges: [SeDebugPrivilege, SeBackupPrivilege, SeRestorePrivilege, SeTakeOwnershipPrivilege, SeLoadDriverPrivilege,
+                 SeTcbPrivilege, SeCreateTokenPrivilege, SeAssignPrimaryTokenPrivilege, SeSecurityPrivilege, SeSystemEnvironmentPrivilege,
+                 SeManageVolumePrivilege, SeEnableDelegationPrivilege, SeSyncAgentPrivilege, SeImpersonatePrivilege, SeCreateGlobalPrivilege,
+                 SeRelabelPrivilege, SeTrustedCredManAccessPrivilege, SeBatchLogonRight, SeServiceLogonRight]
+  P-TrustedCredManAccessPrivilege: {strategie: retirer_tous, privileges: [SeTrustedCredManAccessPrivilege]}
+  P-LogonDenied: {strategie: refus_admins, privileges: [SeDenyInteractiveLogonRight, SeDenyRemoteInteractiveLogonRight]}
+
+  # --------------------------------------------------- autres familles de GPO
+  A-MembershipEveryone: {groupes: [S-1-5-32-544, S-1-5-32-555, S-1-5-32-562, S-1-5-32-580]}
+  A-PwdGPO: {}
+  S-FolderOptions: {types: [JSFile, JSEFile, VBSFile, VBEFile, WSFFile, htafile]}
+  S-FirewallScript:
+    programmes:
+      - '%SystemRoot%\System32\wscript.exe'
+      - '%SystemRoot%\SysWOW64\wscript.exe'
+      - '%SystemRoot%\System32\cscript.exe'
+      - '%SystemRoot%\SysWOW64\cscript.exe'
+      - '%SystemRoot%\System32\mshta.exe'
+      - '%SystemRoot%\SysWOW64\mshta.exe'
+  P-DelegationGPOData: {}
+  A-MinPwdLen:
+    strategie: longueur
+    cle: MinimumPasswordLength
+    seuil: 8
+    libelle: "Porter la longueur minimale des mots de passe à 12 caractères"
+    alerte: "La nouvelle longueur s'applique au prochain changement de mot de passe : prévenez les utilisateurs."
+  A-ReversiblePwd:
+    strategie: valeur
+    cle: ClearTextPassword
+    valeur_sure: '0'
+    libelle: "Désactiver le chiffrement réversible des mots de passe"
+    alerte: "Les mots de passe déjà stockés de façon réversible le restent jusqu'au prochain changement : forcez-le pour les comptes concernés (règle S-Reversible)."
+  A-NoServicePolicy: {strategie: fgpp_service}
+
+  # -------------------------------------------------------- pki_certificat_gpo
+  A-CertWeakDSA: {critere: dsa}
+  A-CertWeakRsaComponent: {critere: exposant}
+  A-MD2IntermediateCert: {critere: signature, racine: non, oids: ['1.2.840.113549.1.1.2']}
+  A-MD2RootCert: {critere: signature, racine: oui, oids: ['1.2.840.113549.1.1.2']}
+  A-MD4IntermediateCert: {critere: signature, racine: non, oids: ['1.2.840.113549.1.1.3', '1.3.14.3.2.2', '1.3.14.3.2.4']}
+  A-MD4RootCert: {critere: signature, racine: oui, oids: ['1.2.840.113549.1.1.3', '1.3.14.3.2.2', '1.3.14.3.2.4']}
+  A-MD5IntermediateCert: {critere: signature, racine: non, oids: ['1.2.840.113549.1.1.4', '1.3.14.3.2.3']}
+  A-MD5RootCert: {critere: signature, racine: oui, oids: ['1.2.840.113549.1.1.4', '1.3.14.3.2.3']}
+  A-SHA0IntermediateCert: {critere: signature, racine: non, oids: ['1.3.14.3.2.15', '1.3.14.3.2.13']}
+  A-SHA0RootCert: {critere: signature, racine: oui, oids: ['1.3.14.3.2.15', '1.3.14.3.2.13']}
+  A-SHA1IntermediateCert: {critere: signature, racine: non, oids: ['1.2.840.113549.1.1.5', '1.2.840.10040.4.3', '1.2.840.10045.4.1', '1.3.14.3.2.29']}
+  A-SHA1RootCert: {critere: signature, racine: oui, oids: ['1.2.840.113549.1.1.5', '1.2.840.10040.4.3', '1.2.840.10045.4.1', '1.3.14.3.2.29']}
+  A-WeakRSARootCert: {critere: rsa, taille_min: 0, taille_max: 1024}
+  A-WeakRSARootCert2: {critere: rsa, taille_min: 1024, taille_max: 2048}
+
+  # ----------------------------------------------------------------------- acl
+  A-BadSuccessor:
+    strategie: badsuccessor
+    cibles: [ou]
+    type_objet: 0feb936f-47b3-49f2-9386-1dedc2c23765
+    alerte: "Seuls des administrateurs de confiance doivent pouvoir créer des comptes dMSA (Windows Server 2025)."
+  A-LAPS-Joined-Computers: {strategie: aucune, action: proprietaire_et_retirer, cibles: [ordinateurs_joints]}
+  P-ControlPathIndirectEveryone:
+    strategie: larges
+    cibles: [sensibles]
+    alerte: "Les chemins de contrôle indirects peuvent passer par d'autres objets : relancez PingCastle et analysez le graphe du rapport HTML."
+  P-ControlPathIndirectMany:
+    strategie: larges
+    cibles: [sensibles]
+    alerte: "Analysez le graphe de contrôle du rapport HTML : les groupes cités y apparaissent avec le chemin complet."
+  P-DNSDelegation: {strategie: non_admin_ecriture, cibles: [dns]}
+  P-DangerousExtendedRight:
+    strategie: droits_etendus
+    cibles: [racine, ou]
+    droits_etendus: [00299570-246d-11d0-a768-00aa006e0529, 1131f6aa-9c07-11d1-f79f-00c04fc2dcd2, 1131f6ad-9c07-11d1-f79f-00c04fc2dcd2, 89e95b76-444d-4c62-991a-0facbeda640c]
+    alerte: "Une délégation de réinitialisation de mot de passe au support est légitime : conservez-la avec -Conserver <groupe>."
+  P-DelegationEveryone: {strategie: larges, cibles: [racine, ou]}
+  P-DelegationKeyAdmin:
+    strategie: key_admins
+    principaux: ["{domaine}-526", "{domaine}-527"]
+    cibles: [racine]
+    action: restreindre
+    attribut_restreint: 5b47d60f-6090-40b2-9f37-2a4de88f3063
+  P-ExchangeAdminSDHolder:
+    strategie: principaux
+    principaux: [Exchange Windows Permissions, Exchange Trusted Subsystem, Organization Management, Exchange Servers]
+    cibles: [adminsdholder]
+  P-ExchangePrivEsc:
+    strategie: principaux
+    principaux: [Exchange Windows Permissions]
+    cibles: [racine]
+    action: heritage_seul
+    alerte: "Appliquez aussi les dernières mises à jour cumulatives d'Exchange, qui corrigent ces permissions."
+  P-UnkownDelegation: {strategie: sid_inconnu, cibles: [racine, ou]}
+  P-DelegationFileDeployed: {}
+  P-DelegationLoginScript: {scripts_netlogon: true}
+  P-DCOwner: {}
+
+  # --- pki ---------------------------------------------------------------------
+  A-CertEnrollChannelBinding: {strategie: iis, verification: protection}
+  A-CertEnrollHttp: {strategie: iis, verification: http}
+  A-CertROCA: {strategie: roca}
+  A-CertTempAgent: {strategie: inscription, eku: [1.3.6.1.4.1.311.20.2.1]}
+  A-CertTempAnyPurpose: {strategie: inscription, eku: [2.5.29.37.0], sans_eku: true}
+  A-CertTempAnyone: {strategie: ecriture}
+  A-CertTempCustomSubject:
+    strategie: drapeau
+    attribut: msPKI-Certificate-Name-Flag
+    bit: 1
+    authentification_seulement: true
+    libelle: "Interdire au demandeur de fournir le sujet du certificat (CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT)"
+  A-CertTempNoSecurity:
+    strategie: drapeau
+    attribut: msPKI-Enrollment-Flag
+    bit: 524288
+    libelle: "Retirer le drapeau CT_FLAG_NO_SECURITY_EXTENSION (rétablit l'extension de sécurité SID)"
+
+  # --- dsheuristics ------------------------------------------------------------
+  A-DsHeuristicsAllowAnonNSPI: {positions: [8], libelle: "Interdire l'accès anonyme NSPI (8e caractère à 0)"}
+  A-DsHeuristicsAnonymous: {positions: [7], valeurs_risque: ["2"], libelle: "Interdire les opérations LDAP anonymes (7e caractère à 0)"}
+  A-DsHeuristicsDoNotVerifyUniqueness: {positions: [21], valeurs_risque: ["1"], libelle: "Rétablir le contrôle d'unicité des UPN/SPN (21e caractère à 0)"}
+  A-DsHeuristicsLDAPSecurity: {positions: [28, 29], cible: "1", libelle: "Activer les protections CVE-2021-42291 (28e et 29e caractères à 1)"}
+  A-RootDseAnonBinding: {strategie: other_settings, parametre: DenyUnauthenticatedBind, valeur: "1"}
+  P-DsHeuristicsAdminSDExMask: {positions: [16], libelle: "Rétablir la protection AdminSDHolder de tous les groupes (16e caractère à 0)"}
+  P-DsHeuristicsDoListObject: {positions: [3], valeurs_risque: ["1"], libelle: "Désactiver le mode DoListObject (3e caractère à 0)"}
+
+  # --- dns_zone ----------------------------------------------------------------
+  A-DnsZoneAUCreateChild: {strategie: creation_enfant}
+  A-DnsZoneTransfert: {strategie: transfert}
+  A-DnsZoneUpdate1: {strategie: mise_a_jour, portee: critiques}
+  A-DnsZoneUpdate2: {strategie: mise_a_jour, portee: autres}
+
+  # --- foret -------------------------------------------------------------------
+  P-RecycleBin: {strategie: corbeille, irreversible: true}
+  S-FunctionalLevel1: {strategie: niveau, minimum: 4, nom_minimum: Windows Server 2008 R2}
+  S-FunctionalLevel3: {strategie: niveau, minimum: 6, nom_minimum: Windows Server 2012 R2}
+  S-FunctionalLevel4: {strategie: niveau, minimum: 7, nom_minimum: Windows Server 2016}
+
+  # --- rodc --------------------------------------------------------------------
+  P-RODCKrbtgtOrphan: {strategie: krbtgt_orphelin, irreversible: true}
+  P-RODCNeverReveal: {strategie: never_reveal}
+  P-RODCRevealOnDemand: {strategie: reveal_on_demand}
+  P-RODCSYSVOLWrite: {strategie: sysvol_lecture_seule}
+
+  # --- sidhistory --------------------------------------------------------------
+  S-SIDHistory: {strategie: tous, irreversible: true}
+  T-SIDHistoryDangerous: {strategie: dangereux, irreversible: true}
+  T-SIDHistorySameDomain: {strategie: meme_domaine, irreversible: true}
+  T-SIDHistoryUnknownDomain: {strategie: domaine_inconnu, irreversible: true}
+
+  # --- trust -------------------------------------------------------------------
+  T-AlgsAES: {strategie: aes}
+  T-AzureADSSO: {strategie: azure_sso}
+  T-Downlevel: {strategie: downlevel}
+  T-Inactive: {strategie: inactif, irreversible: true}
+  T-SIDFiltering: {strategie: filtrage_sid}
+  T-TGTDelegation: {strategie: delegation_tgt}
+
+  # --- laps --------------------------------------------------------------------
+  A-LAPS-Not-Installed: {irreversible: true}
+
+  # --- serveur_registre --------------------------------------------------------
+  A-WSUS-SslProtocol: {}
+
+  # --- dc_maintenance ----------------------------------------------------------
+  A-BackupMetadata: {strategie: sauvegarde, jours: 7}
+  A-NTFRSOnSysvol: {strategie: ntfrs}
+  A-NotEnoughDC: {strategie: nombre}
+  S-DC-Inactive: {strategie: inactif, jours: 45}
+  S-DC-NotUpdated: {strategie: mises_a_jour}
+  S-DC-SubnetMissing: {strategie: sous_reseaux}
+  S-Vuln-MS14-068: {strategie: mises_a_jour, correctifs: [KB3011780]}
+  S-Vuln-MS17_010: {strategie: mises_a_jour, correctifs: [KB4012212, KB4012213, KB4012214, KB4012215, KB4012216, KB4012217, KB4012598, KB4013429], smb1: true}
+
+  # --- os_obsolete -------------------------------------------------------------
+  S-DC-2000: {dc: true, motifs: ["Windows 2000*"], titre: "Contrôleurs de domaine sous Windows 2000"}
+  S-DC-2003: {dc: true, motifs: ["*2003*"], titre: "Contrôleurs de domaine sous Windows Server 2003"}
+  S-DC-2008: {dc: true, motifs: ["*2008*"], titre: "Contrôleurs de domaine sous Windows Server 2008 / 2008 R2"}
+  S-DC-2012: {dc: true, motifs: ["*2012*"], titre: "Contrôleurs de domaine sous Windows Server 2012 / 2012 R2"}
+  S-OS-2000: {motifs: ["Windows 2000*"], titre: "Ordinateurs sous Windows 2000"}
+  S-OS-2003: {motifs: ["*2003*"], titre: "Serveurs sous Windows Server 2003"}
+  S-OS-2008: {motifs: ["*2008*"], titre: "Serveurs sous Windows Server 2008 / 2008 R2"}
+  S-OS-2012: {motifs: ["*2012*"], titre: "Serveurs sous Windows Server 2012 / 2012 R2"}
+  S-OS-NT: {motifs: ["Windows NT*"], titre: "Ordinateurs sous Windows NT"}
+  S-OS-Vista: {motifs: ["*Vista*"], titre: "Postes sous Windows Vista"}
+  S-OS-W10:
+    strategie: builds
+    builds_w11: ["22631", "26100", "26200"]
+    titre: "Versions de Windows 10 / 11 hors support"
+  S-OS-Win7: {motifs: ["Windows 7*"], titre: "Postes sous Windows 7"}
+  S-OS-Win8: {motifs: ["Windows 8*"], titre: "Postes sous Windows 8 / 8.1"}
+  S-OS-XP: {motifs: ["*Windows XP*"], titre: "Postes sous Windows XP"}
+
+  # --- info (diagnostics) ------------------------------------------------------
+  A-NullSession: {diagnostic: session_nulle}
+  A-ProtectedUsers: {diagnostic: protected_users}
+  P-DisplaySpecifier: {diagnostic: display_specifier}
+  S-ADRegistrationSchema: {diagnostic: schema_inscription}
+  S-DCRegistration: {diagnostic: enregistrement_dc}
+  S-DefaultOUChanged: {diagnostic: ou_defaut}
+  S-Domain$$$: {diagnostic: groupe_dollar}
+  S-Duplicate: {diagnostic: doublons}
+  S-JavaSchema: {diagnostic: java}
+  S-PwdLastSet-Cluster: {diagnostic: cluster}
+  T-FileDeployedOutOfDomain: {diagnostic: fichiers_externes}
+  T-ScriptOutOfDomain: {diagnostic: scripts_externes}

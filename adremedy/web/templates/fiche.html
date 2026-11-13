@@ -1,0 +1,38 @@
+{% extends 'base.html' %}
+{% import '_macros.html' as m with context %}
+{% block titre %}{{ risk_id }} — {{ f.titre }}{% endblock %}
+{% block contenu %}
+<p class="fil"><a href="{{ url_for('site.fiches') }}"><span aria-hidden="true">←</span> Toutes les fiches</a></p>
+<header class="tete-action">
+  <p class="tete-action__sur"><span class="mono">{{ risk_id }}</span> · {{ CATEGORIES.get(info.category, info.category or '—') }}{% if info.possible_points is defined and info.possible_points is not none %} · jusqu'à {{ info.possible_points }} points{% endif %}</p>
+  <h1>{{ f.titre }}</h1>
+  <p class="badges">{{ m.badge_gravite(f.gravite) }} {{ m.badge_impact(f.impact) }} {{ m.badge_effort(f.effort) }} {{ m.badge_mode(f.mode) }}{% if f.projet %} <span class="badge badge--mode">projet structurant</span>{% endif %}</p>
+</header>
+<div class="grille-plan">
+  <div class="fiche">
+    {% if info.rationale %}<section><h2>Constat PingCastle</h2><p class="mono">{{ info.rationale }}</p></section>{% endif %}
+    <section><h2>Pourquoi c'est dangereux</h2><p>{{ f.danger }}</p></section>
+    <section><h2>Étapes de remédiation</h2><ol class="liste-etapes">{% for e in f.actions %}<li>{{ e }}</li>{% endfor %}</ol></section>
+    {% if f.precautions %}<section class="alerte alerte--attention"><h2>Précautions</h2><ul>{% for p in f.precautions %}<li>{{ p }}</li>{% endfor %}</ul></section>{% endif %}
+    {% if f.depend_de %}<section><h2>À traiter avant</h2><ul>{% for d in f.depend_de %}<li><a class="mono" href="{{ url_for('site.fiche', risk_id=d) }}">{{ d }}</a></li>{% endfor %}</ul></section>{% endif %}
+    <section class="script">
+      <h2>Script PowerShell générique</h2>
+      <p><span class="mono">{{ nom_script }}</span>{% if irreversible %} · <strong>contient une action irréversible</strong>{% endif %}. Sans rapport, le script détecte lui-même les objets concernés dans l'annuaire. Simulation par défaut, <span class="mono">-Executer</span> pour appliquer.</p>
+      <p><a class="bouton bouton--principal" href="{{ url_for('site.fiche_script', risk_id=risk_id) }}" download>Télécharger le script .ps1</a></p>
+    </section>
+  </div>
+  <aside class="colonne">
+    <section class="carte"><h2 class="carte__titre-petit">Vérifier la correction</h2><p>{{ f.verification }}</p></section>
+    {% if info.anssi or info.mitre_techniques or liens %}
+    <section class="carte carte--discrete">
+      <h2 class="carte__titre-petit">Références</h2>
+      <ul class="references">
+        {% for x in info.anssi or [] %}<li>Point de contrôle ANSSI <span class="mono">{{ x }}</span></li>{% endfor %}
+        {% for x in info.mitre_techniques or [] %}<li>MITRE ATT&amp;CK : {{ x }}</li>{% endfor %}
+        {% for l in liens %}<li><a href="{{ l }}" rel="noopener noreferrer" target="_blank">{{ l|replace('https://', '')|truncate(48, true, '…') }}</a></li>{% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

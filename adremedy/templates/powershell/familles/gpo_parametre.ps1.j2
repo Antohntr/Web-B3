@@ -1,0 +1,66 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string]$CibleLien = [= cfg.cible | default('Domaine') | ps_str =],
+    [string]$NomGpo = [= ('ADRemedy - ' ~ risk_id) | ps_str =][% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER CibleLien
+    Où lier la GPO : « Domaine » (tout le domaine), « DC » (OU Domain Controllers) ou le DN
+    d'une OU pour un déploiement progressif (recommandé : une OU de test d'abord).
+
+.PARAMETER NomGpo
+    Nom de la GPO dédiée créée par le script.
+[% endblock %]
+[% block corps %]
+# Valeurs attendues (clé de registre, nom, type, valeur)
+$Valeurs = [= cfg.valeurs | default([]) | ps =]
+$DiagnosticSeulement = [= cfg.diagnostic_seulement | default(false) | ps =]
+
+Write-ADRemedyTitre 'Réglages attendus'
+foreach ($v in $Valeurs) { Write-ADRemedyInfo ("{0}\{1} = {2} ({3})" -f $v.Cle, $v.Nom, $v.Valeur, $v.Type) }
+
+Write-ADRemedyTitre 'GPO existantes définissant ces réglages'
+$conflits = 0
+foreach ($g in (Get-ADRemedyGpoListe)) {
+    foreach ($v in $Valeurs) {
+        $existante = Get-GPRegistryValue -Guid $g.Id -Domain $script:Domaine.DNSRoot -Key $v.Cle -ValueName $v.Nom -ErrorAction SilentlyContinue
+        if ($existante -and [string]$existante.Value -ne [string]$v.Valeur -and $g.DisplayName -ne $NomGpo) {
+            Write-ADRemedyConstat ([string]$g.DisplayName) ("définit {0} = {1} (attendu : {2})" -f $v.Nom, $existante.Value, $v.Valeur)
+            $conflits++
+        }
+    }
+}
+# Les options de sécurité peuvent aussi être définies dans le modèle de sécurité (GptTmpl.inf).
+foreach ($m in (Get-ADRemedyGptTmplListe)) {
+    if (-not $m.Sections.Contains('Registry Values')) { continue }
+    foreach ($ligne in $m.Sections['Registry Values']) {
+        foreach ($v in $Valeurs) {
+            $cle = ($v.Cle -replace '^HKLM\\', 'MACHINE\') + '\' + $v.Nom
+            if ($ligne -like "$cle=*") {
+                $valeurGpo = ($ligne -split '=', 2)[1] -replace '^\d+,', ''
+                if ($valeurGpo -ne [string]$v.Valeur) {
+                    Write-ADRemedyConstat ([string]$m.Gpo.DisplayName) ("modèle de sécurité : {0} = {1} (attendu : {2})" -f $v.Nom, $valeurGpo, $v.Valeur)
+                    $conflits++
+                }
+            }
+        }
+    }
+}
+if ($conflits -eq 0) { Write-ADRemedyInfo 'Aucune GPO existante ne définit de valeur contraire.' }
+
+if ($DiagnosticSeulement) {
+    Write-ADRemedyAlerte 'Correction manuelle : voir la procédure ci-dessous.'
+} else {
+    Write-ADRemedyTitre "GPO de durcissement « $NomGpo »"
+    $gpo = Get-ADRemedyGpo -Nom $NomGpo
+    foreach ($v in $Valeurs) {
+        Invoke-ADRemedyGpoRegistre -NomGpo $NomGpo -Gpo $gpo -Cle $v.Cle -Nom $v.Nom -Type $v.Type -Valeur $v.Valeur
+    }
+    # Liaison « appliquée » (enforced) : elle prime sur une GPO existante mal configurée.
+    Invoke-ADRemedyGpoLien -NomGpo $NomGpo -Gpo $gpo -Cible $CibleLien -Appliquee
+    Write-ADRemedyInfo 'Application sur les postes : au prochain rafraîchissement des stratégies (90 min) ou avec gpupdate /force.'
+}
+[% if cfg.alerte is defined %]
+Write-ADRemedyAlerte [= cfg.alerte | ps_str =]
+[% endif %]
+[% endblock %]

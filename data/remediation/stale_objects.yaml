@@ -1,0 +1,765 @@
+# Base de connaissances de remédiation — catégorie « Objets obsolètes » (S-*)
+# Les champs sont décrits en tête de anomalies.yaml.
+
+S-ADRegistration:
+  titre: Les utilisateurs peuvent ajouter des ordinateurs au domaine
+  danger: >-
+    Par défaut, chaque utilisateur peut créer 10 comptes ordinateurs (MachineAccountQuota). Un
+    attaquant s'en sert dans de nombreuses attaques (RBCD, relais, noPac).
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: domaine_attribut
+  mode: auto
+  actions:
+    - Passer ms-DS-MachineAccountQuota à 0.
+    - Déléguer le droit de joindre des postes à un groupe de techniciens sur l'OU des ordinateurs.
+  precautions:
+    - Les techniciens qui joignaient des postes avec un compte standard devront utiliser le groupe délégué.
+  verification: (Get-ADDomain | Get-ADObject -Properties ms-DS-MachineAccountQuota).'ms-DS-MachineAccountQuota' vaut 0.
+
+S-ADRegistrationSchema:
+  titre: Classe du schéma permettant de créer des objets arbitraires
+  danger: Une modification du schéma (possSuperior) permet de créer des comptes ordinateurs ou utilisateurs là où ce ne devrait pas être possible.
+  gravite: moyenne
+  impact: modere
+  effort: moyen
+  famille: info
+  mode: manuel
+  actions:
+    - Retirer « computer » ou « user » de l'attribut possSuperior de la classe concernée (script fourni par PingCastle).
+  precautions:
+    - 'Modification du schéma, irréversible : sauvegarder la forêt et tester en préproduction.'
+  verification: Relancer PingCastle ; la règle ne doit plus apparaître.
+
+S-AesNotEnabled:
+  titre: Comptes de service sans chiffrement Kerberos AES
+  danger: >-
+    Sans AES, les tickets utilisent RC4, plus facile à casser (Kerberoasting). Microsoft retire
+    RC4 par défaut à partir de 2026 : ces services risquent aussi de tomber en panne.
+  gravite: moyenne
+  impact: modere
+  effort: faible
+  famille: compte_enctypes
+  mode: assiste
+  actions:
+    - Activer AES128 et AES256 (msDS-SupportedEncryptionTypes = 24) sur les comptes listés.
+    - Changer ensuite le mot de passe du compte pour générer les clés AES.
+  precautions:
+    - Vérifier que l'application derrière le compte supporte AES (vieux Java, keytabs Linux à régénérer).
+  verification: msDS-SupportedEncryptionTypes des comptes listés contient 0x18.
+
+S-C-Inactive:
+  titre: Ordinateurs inactifs
+  danger: Des postes ou serveurs disparus restent actifs dans l'annuaire ; leurs comptes peuvent être réutilisés par un attaquant.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: comptes_inactifs
+  mode: auto
+  actions:
+    - Désactiver les comptes ordinateurs sans connexion depuis plus de 180 jours et les déplacer dans une OU « À supprimer ».
+    - Les supprimer après une période d'observation (ex. 30 jours sans réclamation).
+  precautions:
+    - Exclure les machines rarement allumées mais légitimes (PC de secours, serveurs de PRA).
+  verification: Search-ADAccount -AccountInactive -ComputersOnly -TimeSpan 180 | Where Enabled ne renvoie rien.
+
+S-C-PrimaryGroup:
+  titre: Ordinateurs avec un groupe principal inhabituel
+  danger: Le groupe principal permet de cacher une appartenance à un groupe (même admin) qui n'apparaît pas dans la liste des membres.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: compte_attribut
+  mode: auto
+  actions:
+    - Remettre primaryGroupID à 515 (Domain Computers) pour les ordinateurs, 516/521 pour les DC.
+  precautions:
+    - Une valeur anormale peut être une trace de compromission ; investiguer.
+  verification: Aucun ordinateur n'a un primaryGroupID différent de 515, 516 ou 521.
+
+S-C-Reversible:
+  titre: Comptes ordinateurs avec mot de passe à chiffrement réversible
+  danger: Le mot de passe est stocké de manière déchiffrable dans l'annuaire.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: compte_uac
+  mode: auto
+  actions:
+    - Retirer le drapeau ENCRYPTED_TEXT_PWD_ALLOWED (0x80) des comptes listés.
+    - Le secret en clair disparaît au prochain changement de mot de passe machine.
+  verification: Get-ADComputer -LDAPFilter "(userAccountControl:1.2.840.113556.1.4.803:=128)" ne renvoie rien.
+
+S-DC-2000:
+  titre: Contrôleur de domaine sous Windows 2000
+  danger: Système abandonné depuis 2010, truffé de failles critiques connues et sans correctif.
+  gravite: critique
+  impact: eleve
+  effort: eleve
+  famille: os_obsolete
+  mode: manuel
+  projet: true
+  actions:
+    - Installer un nouveau DC sur un système supporté, transférer les rôles FSMO, puis rétrograder l'ancien.
+  verification: Plus aucun DC sous Windows 2000.
+
+S-DC-2003:
+  titre: Contrôleur de domaine sous Windows Server 2003
+  danger: Système abandonné depuis 2015, vulnérable à de nombreuses failles exploitées (MS17-010…).
+  gravite: critique
+  impact: eleve
+  effort: eleve
+  famille: os_obsolete
+  mode: manuel
+  projet: true
+  actions:
+    - Installer un nouveau DC sur un système supporté, transférer les rôles FSMO, puis rétrograder l'ancien.
+  verification: Plus aucun DC sous Windows Server 2003.
+
+S-DC-2008:
+  titre: Contrôleur de domaine sous Windows Server 2008
+  danger: Plus de correctifs de sécurité depuis 2020 (hors support étendu payant).
+  gravite: haute
+  impact: eleve
+  effort: eleve
+  famille: os_obsolete
+  mode: manuel
+  projet: true
+  actions:
+    - Installer un nouveau DC sur un système supporté, transférer les rôles FSMO, puis rétrograder l'ancien.
+  verification: Plus aucun DC sous Windows Server 2008.
+
+S-DC-2012:
+  titre: Contrôleur de domaine sous Windows Server 2012
+  danger: Fin du support en octobre 2023 ; les nouvelles failles ne sont plus corrigées.
+  gravite: haute
+  impact: eleve
+  effort: eleve
+  famille: os_obsolete
+  mode: manuel
+  projet: true
+  actions:
+    - Installer un nouveau DC sous Windows Server 2022/2025, transférer les rôles, puis rétrograder l'ancien.
+  verification: Plus aucun DC sous Windows Server 2012.
+
+S-DC-Inactive:
+  titre: Contrôleur de domaine inactif
+  danger: Un DC déclaré mais disparu perturbe la réplication et peut laisser des objets et secrets orphelins.
+  gravite: moyenne
+  impact: modere
+  effort: moyen
+  famille: dc_maintenance
+  mode: manuel
+  actions:
+    - Si le DC n'existe plus, faire un nettoyage des métadonnées (ntdsutil ou console Sites et services).
+  precautions:
+    - S'assurer que le DC ne détenait pas de rôle FSMO ; sinon, les saisir sur un DC sain.
+  verification: Le DC n'apparaît plus dans Get-ADDomainController -Filter *.
+
+S-DC-NotUpdated:
+  titre: Contrôleurs de domaine non mis à jour depuis plus de 6 mois
+  danger: Un DC non patché est exposé à des failles publiques permettant de prendre le domaine en quelques minutes.
+  gravite: critique
+  impact: modere
+  effort: moyen
+  famille: dc_maintenance
+  mode: manuel
+  actions:
+    - Appliquer les mises à jour cumulatives sur chaque DC, un par un, avec redémarrage.
+    - Mettre en place un créneau mensuel de mise à jour.
+  precautions:
+    - Ne jamais redémarrer tous les DC en même temps ; vérifier la réplication entre chaque.
+  verification: La date de dernier démarrage de chaque DC a moins d'un mois.
+
+S-DC-SubnetMissing:
+  titre: Sous-réseaux non déclarés dans Sites et services
+  danger: Les machines ne savent pas quel DC est le plus proche ; authentification lente et comportements imprévisibles.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: dc_maintenance
+  mode: auto
+  actions:
+    - Déclarer les sous-réseaux manquants et les associer au bon site AD.
+  verification: Plus d'événements NETLOGON 5807 sur les DC.
+
+S-DCRegistration:
+  titre: Contrôleur de domaine mal enregistré
+  danger: Un objet DC incohérent peut provenir d'une mauvaise manipulation… ou d'une attaque (DCShadow).
+  gravite: haute
+  impact: modere
+  effort: moyen
+  famille: info
+  mode: manuel
+  actions:
+    - Analyser l'anomalie signalée (userAccountControl, objet de configuration manquant).
+    - Corriger l'attribut ou nettoyer l'objet selon le cas ; investiguer une possible compromission.
+  verification: Relancer PingCastle ; la règle ne doit plus apparaître.
+
+S-DefaultOUChanged:
+  titre: Emplacement par défaut des nouveaux comptes modifié
+  danger: Information - les nouveaux comptes sont créés dans une OU personnalisée ; à vérifier que c'est voulu.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: info
+  mode: manuel
+  actions:
+    - Vérifier que l'OU cible est protégée et soumise aux bonnes GPO ; sinon revenir au défaut avec redircmp / redirusr.
+  verification: L'emplacement par défaut est documenté et maîtrisé.
+
+S-DefenderASR:
+  titre: Règles Defender ASR (réduction de surface d'attaque) non activées
+  danger: Les règles ASR bloquent des techniques courantes (macros malveillantes, vol d'identifiants LSASS).
+  gravite: faible
+  impact: modere
+  effort: moyen
+  famille: gpo_parametre
+  mode: assiste
+  actions:
+    - Activer les règles ASR recommandées en mode Audit via GPO, analyser 2 semaines, puis passer en Blocage.
+  precautions:
+    - Le mode blocage peut gêner certaines macros métier ; commencer en audit.
+  verification: Get-MpPreference | Select AttackSurfaceReductionRules_Ids liste les règles.
+
+S-DesEnabled:
+  titre: Comptes autorisant le chiffrement Kerberos DES
+  danger: DES se casse en quelques heures ; un ticket chiffré en DES révèle rapidement le secret du compte.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: compte_uac
+  mode: auto
+  actions:
+    - Décocher « Utiliser les types de chiffrement DES Kerberos pour ce compte » (USE_DES_KEY_ONLY, 0x200000).
+    - Retirer les bits DES de msDS-SupportedEncryptionTypes.
+  verification: Get-ADObject -LDAPFilter "(userAccountControl:1.2.840.113556.1.4.803:=2097152)" ne renvoie rien.
+
+S-Duplicate:
+  titre: Objets en double dans l'annuaire
+  danger: Des doublons (conflits de réplication CNF) indiquent des erreurs de processus et créent des ambiguïtés exploitables.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: info
+  mode: manuel
+  actions:
+    - Lister les objets *CNF:* et les doublons de sAMAccountName, puis supprimer l'exemplaire en trop.
+  verification: Get-ADObject -LDAPFilter "(cn=*\0ACNF:*)" ne renvoie rien.
+
+S-FirewallScript:
+  titre: Moteurs de script autorisés à se connecter à Internet
+  danger: Les malwares utilisent PowerShell, wscript ou mshta pour télécharger leur charge depuis Internet.
+  gravite: faible
+  impact: modere
+  effort: moyen
+  famille: gpo_pare_feu
+  mode: assiste
+  actions:
+    - Créer par GPO des règles de pare-feu sortantes bloquant wscript, cscript, mshta, powershell vers Internet (hors réseaux internes).
+  precautions:
+    - Certains scripts d'administration légitimes accèdent à Internet ; prévoir des exceptions.
+  verification: Les règles sont visibles dans Get-NetFirewallRule -PolicyStore ActiveStore.
+
+S-FolderOptions:
+  titre: Fichiers de script exécutés par un simple double-clic
+  danger: Un utilisateur qui ouvre une pièce jointe .js ou .vbs exécute du code au lieu de l'afficher.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: gpo_preferences
+  mode: assiste
+  actions:
+    - Par GPO (Préférences > Options des dossiers), associer .js, .jse, .vbs, .vbe, .wsf, .hta à Notepad.
+  verification: Double-cliquer un .vbs de test ouvre le Bloc-notes.
+
+S-FunctionalLevel1:
+  titre: Niveau fonctionnel du domaine ou de la forêt très ancien
+  danger: Un niveau fonctionnel ancien prive le domaine de protections majeures (AES, Protected Users, Kerberos durci).
+  gravite: moyenne
+  impact: eleve
+  effort: moyen
+  famille: foret
+  mode: manuel
+  projet: true
+  actions:
+    - Remplacer d'abord les DC obsolètes.
+    - Élever le niveau fonctionnel du domaine puis de la forêt, palier par palier.
+  precautions:
+    - Opération irréversible ; tous les DC doivent être à la bonne version.
+  verification: (Get-ADDomain).DomainMode et (Get-ADForest).ForestMode au niveau visé.
+  depend_de: [S-DC-2000, S-DC-2003, S-DC-2008, S-DC-2012]
+
+S-FunctionalLevel3:
+  titre: Niveau fonctionnel antérieur à Windows Server 2012 R2
+  danger: Certaines protections (Protected Users côté DC, politiques d'authentification) ne sont pas disponibles.
+  gravite: faible
+  impact: eleve
+  effort: moyen
+  famille: foret
+  mode: manuel
+  projet: true
+  actions:
+    - Élever le niveau fonctionnel après remplacement des DC anciens.
+  verification: (Get-ADDomain).DomainMode au niveau visé.
+  depend_de: [S-DC-2008, S-DC-2012]
+
+S-FunctionalLevel4:
+  titre: Niveau fonctionnel antérieur à Windows Server 2016
+  danger: Des protections récentes (rotation automatique des secrets carte à puce, PAM) ne sont pas disponibles.
+  gravite: faible
+  impact: eleve
+  effort: moyen
+  famille: foret
+  mode: manuel
+  projet: true
+  actions:
+    - Élever le niveau fonctionnel à Windows Server 2016 après remplacement des DC anciens.
+  verification: (Get-ADDomain).DomainMode = Windows2016Domain ou plus.
+  depend_de: [S-DC-2012]
+
+S-Inactive:
+  titre: Comptes utilisateurs inactifs
+  danger: >-
+    Comptes d'anciens salariés ou prestataires encore actifs : personne ne remarquera qu'un
+    attaquant les utilise.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: comptes_inactifs
+  mode: auto
+  actions:
+    - Désactiver les comptes sans connexion depuis plus de 90 jours et les déplacer dans une OU « À supprimer ».
+    - Supprimer après une période d'observation et validation RH.
+  precautions:
+    - Exclure les comptes de service, krbtgt, Invité et les comptes en congé longue durée.
+  verification: Search-ADAccount -AccountInactive -UsersOnly -TimeSpan 90 | Where Enabled ne renvoie rien.
+
+S-JavaSchema:
+  titre: Extension de schéma Java (RFC 2713) présente
+  danger: Des objets Java stockés dans l'annuaire peuvent être utilisés pour faire exécuter du code par une application Java (type Log4Shell).
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: info
+  mode: manuel
+  actions:
+    - Vérifier qu'aucun objet n'utilise les attributs javaCodebase / javaSerializedData.
+    - Dans les applications Java, régler com.sun.jndi.ldap.object.trustURLCodebase à false.
+  verification: Aucun objet avec javaCodebase renseigné.
+
+S-KerberosArmoring:
+  titre: Blindage Kerberos (FAST) non activé côté clients
+  danger: Sans blindage, les échanges Kerberos initiaux sont plus exposés aux attaques hors ligne.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: auto
+  actions:
+    - Activer « Prise en charge du client Kerberos pour les revendications, l'authentification composée et le blindage Kerberos ».
+  verification: EnableCbacAndArmor = 1 sur les postes.
+  depend_de: [S-KerberosArmoringDC]
+
+S-KerberosArmoringDC:
+  titre: Blindage Kerberos (FAST) non activé sur les DC
+  danger: Les DC ne proposent pas le blindage Kerberos ; les clients ne peuvent pas en bénéficier.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: auto
+  actions:
+    - Activer « Prise en charge du KDC pour les revendications, l'authentification composée et le blindage Kerberos » sur « Pris en charge ».
+  verification: EnableCbacAndArmor = 1 sur les DC.
+
+S-NoPreAuth:
+  titre: Comptes sans pré-authentification Kerberos (AS-REP Roasting)
+  danger: N'importe qui peut obtenir une réponse chiffrée avec le mot de passe du compte et le casser hors ligne.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: compte_uac
+  mode: auto
+  actions:
+    - Décocher « La pré-authentification Kerberos n'est pas nécessaire » (DONT_REQ_PREAUTH, 0x400000).
+  precautions:
+    - De rares applications anciennes (Unix) en dépendent ; vérifier avant.
+  verification: Get-ADUser -Filter {DoesNotRequirePreAuth -eq $true} ne renvoie rien.
+
+S-NoPreAuthAdmin:
+  titre: Comptes administrateurs sans pré-authentification Kerberos
+  danger: Le mot de passe d'un administrateur peut être cassé hors ligne par n'importe quel attaquant.
+  gravite: critique
+  impact: faible
+  effort: faible
+  famille: compte_uac
+  mode: auto
+  actions:
+    - Rétablir la pré-authentification Kerberos sur les comptes administrateurs listés.
+    - Changer leur mot de passe.
+  verification: Aucun compte admin avec DoesNotRequirePreAuth à True.
+
+S-OS-2000:
+  titre: Ordinateurs sous Windows 2000
+  danger: Système abandonné depuis 2010 ; une seule machine suffit à servir de point d'entrée.
+  gravite: critique
+  impact: eleve
+  effort: eleve
+  famille: os_obsolete
+  mode: manuel
+  projet: true
+  actions:
+    - Inventorier les machines (script), isoler celles qui doivent rester (VLAN dédié), migrer ou retirer les autres.
+  verification: Plus aucun ordinateur actif sous Windows 2000.
+
+S-OS-2003:
+  titre: Serveurs sous Windows Server 2003
+  danger: Système abandonné depuis 2015, vulnérable à des failles exploitées massivement (MS17-010).
+  gravite: critique
+  impact: eleve
+  effort: eleve
+  famille: os_obsolete
+  mode: manuel
+  projet: true
+  actions:
+    - Inventorier, isoler, puis migrer les applications vers un serveur supporté.
+  verification: Plus aucun ordinateur actif sous Windows Server 2003.
+
+S-OS-2008:
+  titre: Serveurs sous Windows Server 2008
+  danger: Plus de correctifs de sécurité publics depuis 2020.
+  gravite: haute
+  impact: eleve
+  effort: eleve
+  famille: os_obsolete
+  mode: manuel
+  projet: true
+  actions:
+    - Inventorier, isoler, puis migrer vers Windows Server 2022/2025.
+  verification: Plus aucun ordinateur actif sous Windows Server 2008.
+
+S-OS-2012:
+  titre: Serveurs sous Windows Server 2012
+  danger: Fin de support en octobre 2023 ; les nouvelles failles ne sont plus corrigées.
+  gravite: moyenne
+  impact: eleve
+  effort: eleve
+  famille: os_obsolete
+  mode: manuel
+  projet: true
+  actions:
+    - Inventorier puis planifier la migration vers Windows Server 2022/2025.
+  verification: Plus aucun ordinateur actif sous Windows Server 2012.
+
+S-OS-NT:
+  titre: Ordinateurs sous Windows NT
+  danger: Système des années 1990, sans aucune protection moderne ; compromission quasi immédiate.
+  gravite: critique
+  impact: eleve
+  effort: eleve
+  famille: os_obsolete
+  mode: manuel
+  projet: true
+  actions:
+    - Inventorier, isoler immédiatement du réseau principal, puis remplacer.
+  verification: Plus aucun ordinateur actif sous Windows NT.
+
+S-OS-Vista:
+  titre: Postes sous Windows Vista
+  danger: Système abandonné depuis 2017, sans correctifs de sécurité.
+  gravite: haute
+  impact: eleve
+  effort: eleve
+  famille: os_obsolete
+  mode: manuel
+  projet: true
+  actions:
+    - Inventorier puis remplacer ou réinstaller les postes sous un Windows supporté.
+  verification: Plus aucun ordinateur actif sous Windows Vista.
+
+S-OS-W10:
+  titre: Versions de Windows 10/11 plus supportées
+  danger: Une version de Windows 10/11 hors support ne reçoit plus de correctifs de sécurité.
+  gravite: moyenne
+  impact: modere
+  effort: moyen
+  famille: os_obsolete
+  mode: manuel
+  projet: true
+  actions:
+    - Inventorier les versions (script), puis déployer la mise à jour de fonctionnalités vers une version supportée (WSUS, Intune).
+  verification: Plus aucune version hors support dans l'inventaire.
+
+S-OS-Win7:
+  titre: Postes sous Windows 7
+  danger: Plus de correctifs depuis janvier 2020 (hors ESU payant).
+  gravite: moyenne
+  impact: eleve
+  effort: eleve
+  famille: os_obsolete
+  mode: manuel
+  projet: true
+  actions:
+    - Inventorier puis migrer les postes vers Windows 11.
+  verification: Plus aucun ordinateur actif sous Windows 7.
+
+S-OS-Win8:
+  titre: Postes sous Windows 8 / 8.1
+  danger: Plus de correctifs depuis janvier 2023.
+  gravite: moyenne
+  impact: eleve
+  effort: eleve
+  famille: os_obsolete
+  mode: manuel
+  projet: true
+  actions:
+    - Inventorier puis migrer les postes vers Windows 11.
+  verification: Plus aucun ordinateur actif sous Windows 8.
+
+S-OS-XP:
+  titre: Postes sous Windows XP
+  danger: Système abandonné depuis 2014, vulnérable à des vers réseau (WannaCry).
+  gravite: critique
+  impact: eleve
+  effort: eleve
+  famille: os_obsolete
+  mode: manuel
+  projet: true
+  actions:
+    - Inventorier, isoler les machines indispensables (automates, machines-outils) dans un VLAN dédié, remplacer les autres.
+  verification: Plus aucun ordinateur actif sous Windows XP sur le réseau principal.
+
+S-OldNtlm:
+  titre: Protocoles NTLMv1 et LM encore autorisés
+  danger: >-
+    Une réponse NTLMv1 capturée sur le réseau se casse en quelques heures (voire instantanément) et
+    donne le mot de passe du compte, y compris celui des DC.
+  gravite: haute
+  impact: eleve
+  effort: moyen
+  famille: gpo_parametre
+  mode: assiste
+  actions:
+    - Auditer pendant 2 semaines l'usage de NTLMv1 (événements 4624 « Package Name (NTLM only) NTLM V1 »).
+    - Corriger ou isoler les équipements qui utilisent encore NTLMv1.
+    - Passer « Niveau d'authentification LAN Manager » à « Envoyer uniquement les réponses NTLMv2. Refuser LM et NTLM » (5).
+  precautions:
+    - Imprimantes multifonctions, NAS et vieilles applications peuvent ne plus s'authentifier.
+  verification: LmCompatibilityLevel = 5 sur les DC et plus d'événements NTLM V1.
+
+S-PrimaryGroup:
+  titre: Utilisateurs avec un groupe principal inhabituel
+  danger: Le groupe principal permet de cacher une appartenance à un groupe sensible ; c'est une technique de persistance connue.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: compte_attribut
+  mode: auto
+  actions:
+    - Remettre primaryGroupID à 513 (Domain Users) ou 514 (Domain Guests).
+  precautions:
+    - Une valeur 512 (Domain Admins) cachée est un fort indicateur de compromission ; investiguer.
+  verification: Aucun utilisateur n'a un primaryGroupID différent de 513 ou 514.
+
+S-PwdLastSet-45:
+  titre: Ordinateurs ne changeant plus leur mot de passe machine
+  danger: Un mot de passe machine figé reste exploitable longtemps s'il est volé ; c'est aussi parfois un signe de compromission.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: assiste
+  actions:
+    - Vérifier que DisablePasswordChange = 0 et MaximumPasswordAge = 30 sur les postes (GPO).
+    - Pour les machines Linux, vérifier la rotation dans sssd/winbind.
+  verification: pwdLastSet des ordinateurs actifs a moins de 45 jours.
+
+S-PwdLastSet-90:
+  titre: Ordinateurs dont le mot de passe n'a pas changé depuis 3 mois
+  danger: Machines qui ne renouvellent plus leur secret ; possible blocage par GPO ou signe de compromission.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: assiste
+  actions:
+    - Identifier la cause (GPO, machine éteinte, système non Windows) et corriger.
+    - Réinitialiser le compte machine si besoin (Reset-ComputerMachinePassword).
+  verification: pwdLastSet des ordinateurs actifs a moins de 90 jours.
+  depend_de: [S-PwdLastSet-45]
+
+S-PwdLastSet-Cluster:
+  titre: Comptes de cluster dont le mot de passe ne change pas
+  danger: Les secrets des objets de cluster (CNO/VCO) figés depuis des années augmentent la surface d'attaque.
+  gravite: faible
+  impact: modere
+  effort: moyen
+  famille: info
+  mode: manuel
+  actions:
+    - Examiner la configuration et les journaux du cluster ; réparer l'objet cluster (Repair-ClusterNameAccount).
+  verification: pwdLastSet des objets cluster est récent.
+
+S-PwdLastSet-DC:
+  titre: Contrôleurs de domaine ne changeant plus leur mot de passe machine
+  danger: Le secret d'un DC qui ne change plus permet, s'il est volé, de forger des tickets durablement (Silver Ticket).
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: assiste
+  actions:
+    - Vérifier DisablePasswordChange et MaximumPasswordAge sur les DC ; corriger la GPO en cause.
+  verification: pwdLastSet des DC a moins de 45 jours.
+
+S-PwdNeverExpires:
+  titre: Comptes dont le mot de passe n'expire jamais
+  danger: Un mot de passe jamais changé peut avoir fuité il y a des années et rester valide.
+  gravite: faible
+  impact: modere
+  effort: moyen
+  famille: compte_uac
+  mode: assiste
+  actions:
+    - Comptes humains - retirer « Le mot de passe n'expire jamais » et forcer un changement.
+    - Comptes de service - migrer vers des gMSA ou documenter une rotation manuelle.
+  precautions:
+    - 'Retirer l''option sur un compte de service peut provoquer une panne à l''expiration : traiter les comptes de service à part.'
+  verification: Get-ADUser -Filter {PasswordNeverExpires -eq $true -and Enabled -eq $true} ne renvoie que des comptes documentés.
+
+S-PwdNotRequired:
+  titre: Comptes pouvant avoir un mot de passe vide
+  danger: Le drapeau PASSWD_NOTREQD autorise un mot de passe vide ; le compte peut alors être utilisé sans mot de passe.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: compte_uac
+  mode: auto
+  actions:
+    - Retirer le drapeau PASSWD_NOTREQD (0x20) des comptes listés (hors comptes de trust).
+    - Définir un mot de passe pour les comptes qui n'en ont pas.
+  precautions:
+    - 'Retirer le drapeau sur un compte sans mot de passe échoue : le script le signale.'
+  verification: Get-ADUser -Filter {PasswordNotRequired -eq $true} ne renvoie rien.
+
+S-Reversible:
+  titre: Comptes utilisateurs avec mot de passe à chiffrement réversible
+  danger: 'Le mot de passe est stocké de façon déchiffrable : un attaquant avec accès à la base AD le lit en clair.'
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: compte_uac
+  mode: auto
+  actions:
+    - Retirer le drapeau « Enregistrer le mot de passe en utilisant un chiffrement réversible » (0x80).
+    - Forcer le changement de mot de passe pour effacer la version déchiffrable.
+  verification: Get-ADUser -LDAPFilter "(userAccountControl:1.2.840.113556.1.4.803:=128)" ne renvoie rien.
+
+S-SIDHistory:
+  titre: Attribut SIDHistory encore présent après migration
+  danger: Le SIDHistory donne les droits d'un ancien compte ; un attaquant peut l'utiliser pour se cacher des privilèges.
+  gravite: moyenne
+  impact: modere
+  effort: moyen
+  famille: sidhistory
+  mode: assiste
+  actions:
+    - Réécrire les permissions (partages, ACL) avec les nouveaux SID (re-ACL).
+    - Supprimer ensuite l'attribut SIDHistory des objets listés.
+  precautions:
+    - Suppression irréversible ; des accès peuvent être perdus si le re-ACL est incomplet.
+  verification: Get-ADObject -LDAPFilter "(sIDHistory=*)" ne renvoie rien.
+
+S-SMB-v1:
+  titre: SMBv1 activé sur les contrôleurs de domaine
+  danger: SMBv1 est le protocole exploité par WannaCry et NotPetya ; il ne doit plus exister sur un réseau.
+  gravite: haute
+  impact: modere
+  effort: faible
+  famille: dc_registre
+  mode: assiste
+  actions:
+    - Auditer l'usage de SMBv1 (Set-SmbServerConfiguration -AuditSmb1Access $true, événements 3000).
+    - Désactiver SMBv1 sur les DC (Set-SmbServerConfiguration -EnableSMB1Protocol $false).
+  precautions:
+    - Vieux copieurs « scan to folder », NAS et Windows XP/2003 ne pourront plus accéder aux partages.
+  verification: (Get-SmbServerConfiguration).EnableSMB1Protocol vaut False sur chaque DC.
+
+S-TerminalServicesGPO:
+  titre: Bonnes pratiques Bureau à distance non appliquées
+  danger: Sessions RDP déconnectées laissées ouvertes indéfiniment et redirections non maîtrisées facilitent le vol de session.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: auto
+  actions:
+    - Fixer une limite aux sessions déconnectées (2 h) et inactives (par exemple 4 h) par GPO.
+    - Désactiver les redirections inutiles (imprimantes, presse-papiers sur les serveurs sensibles).
+  verification: MaxDisconnectionTime est défini dans HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services.
+
+S-Vuln-MS14-068:
+  titre: DC vulnérable à MS14-068 (forge de ticket Kerberos)
+  danger: N'importe quel utilisateur peut devenir administrateur du domaine en quelques secondes avec un outil public.
+  gravite: critique
+  impact: modere
+  effort: moyen
+  famille: dc_maintenance
+  mode: manuel
+  actions:
+    - Appliquer immédiatement les mises à jour de sécurité sur tous les DC.
+    - Rechercher des traces d'exploitation passée (événements 4769 anormaux).
+  verification: Relancer PingCastle ; la règle ne doit plus apparaître.
+
+S-Vuln-MS17_010:
+  titre: DC vulnérable à MS17-010 (EternalBlue)
+  danger: Faille exploitée par WannaCry - exécution de code à distance sur le DC sans aucun compte.
+  gravite: critique
+  impact: modere
+  effort: moyen
+  famille: dc_maintenance
+  mode: manuel
+  actions:
+    - Appliquer immédiatement les mises à jour de sécurité sur tous les DC.
+    - Désactiver SMBv1 (voir S-SMB-v1).
+  verification: Relancer PingCastle ; la règle ne doit plus apparaître.
+
+S-WSUS-HTTP:
+  titre: WSUS accessible en HTTP
+  danger: Un attaquant sur le réseau peut injecter une fausse mise à jour et exécuter du code en SYSTEM sur les postes.
+  gravite: haute
+  impact: modere
+  effort: moyen
+  famille: gpo_parametre
+  mode: manuel
+  actions:
+    - Configurer WSUS en HTTPS (certificat sur IIS, port 8531).
+    - Mettre à jour la GPO « Spécifier l'emplacement intranet du service de mise à jour » avec l'URL HTTPS.
+  verification: La valeur WUServer des postes commence par https://.
+
+S-WSUS-NoPinning:
+  titre: Épinglage de certificat WSUS désactivé
+  danger: Sans épinglage, un proxy malveillant peut s'interposer entre le poste et WSUS.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: auto
+  actions:
+    - Supprimer le paramètre qui désactive l'épinglage (DoNotEnforceEnterpriseTLSCertPinningForUpdateDetection).
+  verification: La valeur n'existe plus ou vaut 0 sur les postes.
+  depend_de: [S-WSUS-HTTP]
+
+S-WSUS-UserProxy:
+  titre: WSUS autorisé à utiliser le proxy de l'utilisateur
+  danger: Un utilisateur (ou un malware) peut définir un proxy et intercepter les mises à jour.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: auto
+  actions:
+    - Passer « Sélectionner le comportement du proxy » à « Proxy système uniquement » (SetProxyBehaviorForUpdateDetection = 0).
+  verification: SetProxyBehaviorForUpdateDetection = 0 sur les postes.

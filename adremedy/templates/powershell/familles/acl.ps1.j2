@@ -1,0 +1,134 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string[]]$Conserver = @()[% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER Conserver
+    SID ou noms de comptes dont les permissions sont légitimes (délégation documentée) et
+    doivent être conservées.
+[% endblock %]
+[% block corps %]
+$Strategie  = [= cfg.strategie | ps_str =]
+$Cibles     = [= cfg.cibles | default([]) | list | ps =]          # racine, ou, adminsdholder, dns, sensibles, ordinateurs_joints
+$Action     = [= cfg.action | default('retirer') | ps_str =]       # retirer | heritage_seul | proprietaire_et_retirer | restreindre
+$DroitsEtendus = [= cfg.droits_etendus | default([]) | list | ps =]
+$TypeObjet  = [= cfg.type_objet | default('') | ps_str =]
+
+# SID qui peuvent légitimement détenir des droits d'écriture.
+$SidsAdmin = @((Get-ADRemedySidPrivilegie) + @('S-1-5-18', 'S-1-5-9', 'S-1-3-0', 'S-1-5-10', 'S-1-5-32-544', "$script:DomaineSid-517", "$script:DomaineSid-520") | Select-Object -Unique)
+$SidsConserver = @()
+foreach ($c in $Conserver) {
+    if ($c -like 'S-1-*') { $SidsConserver += $c; continue }
+    try { $SidsConserver += Get-ADRemedySidTexte (Get-ADObject -LDAPFilter "(sAMAccountName=$c)" -Properties objectSid @script:ParamServeur | Select-Object -First 1).objectSid } catch { Write-Verbose "Inconnu : $c" }
+}
+$cacheExiste = @{}
+function Test-ADRemedySidExiste([string]$Sid) {
+    if (-not $cacheExiste.ContainsKey($Sid)) { $cacheExiste[$Sid] = [bool](Get-ADObject -LDAPFilter "(objectSid=$Sid)" @script:ParamServeur | Select-Object -First 1) }
+    return $cacheExiste[$Sid]
+}
+
+function Test-ADRemedyAceDangereuse($Ace) {
+    if ($Ace.Herite -or $Ace.Type -notmatch '^O?A$') { return $false }      # ACE héritées : à corriger sur le parent
+    if ($SidsConserver -contains $Ace.Sid) { return $false }
+    switch ($Strategie) {
+        'larges'        { return (((Get-ADRemedySidLarge) -contains $Ace.Sid) -and (Test-ADRemedyDroitEcriture $Ace.Droits)) }
+        'non_admin_ecriture' { return (($SidsAdmin -notcontains $Ace.Sid) -and (Test-ADRemedyDroitEcriture $Ace.Droits)) }
+        'droits_etendus' {
+            if ($SidsAdmin -contains $Ace.Sid) { return $false }
+            if ($Ace.Droits -notmatch 'CR' -and $Ace.Droits -notmatch 'GA') { return $false }
+            return (-not $Ace.Objet -or $DroitsEtendus -contains $Ace.Objet.ToLower())
+        }
+        'badsuccessor' {
+            if ($SidsAdmin -contains $Ace.Sid) { return $false }
+            $dangereux = ($Ace.Droits -match 'GA|WD|WO') -or ($Ace.Droits -match 'CC' -and (-not $Ace.Objet -or $Ace.Objet -ieq $TypeObjet))
+            return $dangereux
+        }
+        'sid_inconnu' {
+            if ($Ace.Sid -notlike "$script:DomaineSid-*") { return $false }
+            return (-not (Test-ADRemedySidExiste $Ace.Sid))
+        }
+        'principaux' {
+            foreach ($p in $Principaux) { if ($Ace.Sid -eq $p) { return (Test-ADRemedyDroitEcriture $Ace.Droits) } }
+            return $false
+        }
+        'key_admins' {
+            return (($Principaux -contains $Ace.Sid) -and -not $Ace.Objet -and (Test-ADRemedyDroitEcriture $Ace.Droits))
+        }
+    }
+    return $false
+}
+
+# Principaux visés (groupes Exchange, Key Admins…)
+$Principaux = @()
+foreach ($nom in [= cfg.principaux | default([]) | list | ps =]) {
+    if ($nom -like '{domaine}*') { $Principaux += $nom.Replace('{domaine}', $script:DomaineSid); continue }
+    foreach ($g in @(Get-ADObject -LDAPFilter "(&(objectCategory=group)(sAMAccountName=$nom))" -Properties objectSid @script:ParamServeur)) { $Principaux += Get-ADRemedySidTexte $g.objectSid }
+}
+
+# Objets à examiner
+$dns = New-Object System.Collections.Generic.List[string]
+$racine = [string]$script:Domaine.DistinguishedName
+foreach ($c in $Cibles) {
+    switch ($c) {
+        'racine'        { $dns.Add($racine) }
+        'adminsdholder' { $dns.Add("CN=AdminSDHolder,CN=System,$racine") }
+        'dns'           { $dns.Add("CN=MicrosoftDNS,CN=System,$racine") }
+        'ou'            { foreach ($ou in @(Get-ADOrganizationalUnit -Filter * @script:ParamServeur)) { $dns.Add([string]$ou.DistinguishedName) } }
+        'sensibles' {
+            $dns.Add($racine); $dns.Add("CN=AdminSDHolder,CN=System,$racine"); $dns.Add([string]$script:Domaine.DomainControllersContainer)
+            foreach ($sid in (Get-ADRemedySidPrivilegie)) { try { $dns.Add([string](Get-ADGroup -Identity $sid @script:ParamServeur).DistinguishedName) } catch { Write-Verbose "absent : $sid" } }
+        }
+        'ordinateurs_joints' {
+            foreach ($o in @(Get-ADObject -LDAPFilter '(&(objectCategory=computer)(mS-DS-CreatorSID=*))' @script:ParamServeur)) { $dns.Add([string]$o.DistinguishedName) }
+        }
+    }
+}
+foreach ($o in $ObjetsSignales) { if ($o.ContainsKey('DN') -and $o['DN'] -like '*=*') { $dns.Add([string]$o['DN']) } }
+$dns = @($dns | Where-Object { $_ } | Select-Object -Unique)
+
+Write-ADRemedyTitre "Analyse des permissions de $($dns.Count) objet(s)"
+$total = 0
+foreach ($dn in $dns) {
+    try { $sddl = Get-ADRemedySddlAd $dn } catch { Write-ADRemedyInfo "$dn : lecture des permissions impossible ($($_.Exception.Message))."; continue }
+    $sd = ConvertFrom-ADRemedySddl $sddl
+    $nouveau = $sddl
+    $libelles = @()
+    if ($Action -eq 'proprietaire_et_retirer') {
+        $o = Get-ADObject -Identity $dn -Properties 'mS-DS-CreatorSID' @script:ParamServeur
+        $createur = Get-ADRemedySidTexte $o.'mS-DS-CreatorSID'
+        if ($sd.Proprietaire -eq $createur) { $nouveau = $nouveau -replace '^O:[^:]+?(?=G:|D:)', 'O:DA'; $libelles += 'propriétaire rendu à Admins du domaine' }
+        $aces = @($sd.Ace | Where-Object { -not $_.Herite -and $_.Sid -eq $createur })
+        foreach ($a in $aces) { $nouveau = $nouveau.Replace([string]$a.Texte, ''); $libelles += "ACE du créateur retirée $($a.Texte)" }
+    } else {
+        foreach ($a in @($sd.Ace | Where-Object { Test-ADRemedyAceDangereuse $_ })) {
+            Write-ADRemedyConstat $dn ("{0} : droits {1} {2}" -f $a.Sid, $a.Droits, $a.Objet)
+            switch ($Action) {
+                'heritage_seul' {
+                    $flags = $(if ($a.Flags -match 'IO') { $a.Flags } else { $a.Flags + 'IO' })
+                    $remplacement = '(' + (@($a.Type, $flags, $a.Droits, $a.Objet, $a.ObjetHerite, $a.Sid) -join ';') + ')'
+                    $nouveau = $nouveau.Replace([string]$a.Texte, $remplacement)
+                    $libelles += "ACE passée en « héritage seul » ($($a.Sid))"
+                }
+                'restreindre' {
+                    # Remplace un droit global par le seul attribut prévu (ex. msDS-KeyCredentialLink).
+                    $remplacement = "(OA;$($a.Flags);RPWP;$([= cfg.attribut_restreint | default('') | ps_str =]);;$($a.Sid))"
+                    $nouveau = $nouveau.Replace([string]$a.Texte, $remplacement)
+                    $libelles += "ACE restreinte à l'attribut prévu ($($a.Sid))"
+                }
+                default {
+                    $nouveau = $nouveau.Replace([string]$a.Texte, '')
+                    $libelles += "ACE retirée ($($a.Sid) : $($a.Droits))"
+                }
+            }
+        }
+    }
+    if ($nouveau -ne $sddl) {
+        $total++
+        Invoke-ADRemedySddlAd -DN $dn -NouveauSddl $nouveau -Action ($libelles -join ' ; ')
+    }
+}
+Write-ADRemedyInfo "$total objet(s) à corriger."
+[% if cfg.alerte is defined %]
+Write-ADRemedyAlerte [= cfg.alerte | ps_str =]
+[% endif %]
+[% endblock %]

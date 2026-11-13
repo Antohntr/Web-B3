@@ -1,0 +1,7 @@
+# Dépendances d'exécution
+defusedxml==0.7.1      # lecture XML sécurisée (anti-XXE)
+PyYAML==6.0.2          # base de connaissances de remédiation (lecture avec safe_load)
+Jinja2==3.1.6          # modèles des scripts PowerShell générés (jalon 3)
+Flask==3.1.3           # site web et API REST (jalon 4)
+waitress==3.0.2        # serveur HTTP de production, compatible Windows (jalon 4)
+reportlab==5.0.1       # export PDF du plan (jalon 4)

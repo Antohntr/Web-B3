@@ -1,0 +1,51 @@
+[% extends 'script.ps1.j2' %]
+[% block corps %]
+# Groupes locaux sensibles : Administrateurs, Utilisateurs du Bureau à distance, Gestion à distance, DCOM.
+$GroupesSensibles = [= cfg.groupes | list | ps =]
+
+Write-ADRemedyTitre 'Groupes restreints (modèle de sécurité des GPO)'
+foreach ($m in (Get-ADRemedyGptTmplListe)) {
+    if (-not $m.Sections.Contains('Group Membership')) { continue }
+    $nouvelles = New-Object System.Collections.ArrayList
+    $modifie = $false
+    foreach ($ligne in $m.Sections['Group Membership']) {
+        $cle = ($ligne -split '=', 2)[0].Trim()
+        $groupe = ($cle -replace '__Members$', '').TrimStart('*')
+        if ($cle -notlike '*__Members' -or $GroupesSensibles -notcontains $groupe) { [void]$nouvelles.Add($ligne); continue }
+        $entrees = @((($ligne -split '=', 2)[1]) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $larges = @($entrees | Where-Object { Test-ADRemedyPrincipalLarge $_ })
+        if ($larges.Count -eq 0) { [void]$nouvelles.Add($ligne); continue }
+        Write-ADRemedyConstat ([string]$m.Gpo.DisplayName) "groupe local $groupe : $($larges -join ', ')"
+        [void]$nouvelles.Add("$cle = $(@($entrees | Where-Object { -not (Test-ADRemedyPrincipalLarge $_) }) -join ',')")
+        $modifie = $true
+    }
+    if ($modifie) {
+        $m.Sections['Group Membership'] = $nouvelles
+        Invoke-ADRemedyFichierSysvol -Chemin $m.Chemin -NouveauContenu (ConvertTo-ADRemedyOctetsGptTmpl $m.Sections) -GpoId ([string]$m.Gpo.Id) `
+            -Action 'Retirer les groupes « tout le monde » des groupes locaux sensibles' -Cible ([string]$m.Gpo.DisplayName)
+    }
+}
+
+Write-ADRemedyTitre 'Préférences de GPO « Utilisateurs et groupes locaux » (Groups.xml)'
+foreach ($g in (Get-ADRemedyGpoListe)) {
+    $chemin = Get-ADRemedyCheminFichierGpo ([string]$g.Id) 'Machine\Preferences\Groups\Groups.xml'
+    if (-not (Test-Path $chemin)) { continue }
+    [xml]$xml = [IO.File]::ReadAllText($chemin)
+    $retires = 0
+    foreach ($groupeXml in @($xml.SelectNodes('//Group'))) {
+        $sidGroupe = [string]$groupeXml.Properties.groupSid
+        if ($GroupesSensibles -notcontains $sidGroupe) { continue }
+        foreach ($membre in @($groupeXml.SelectNodes('Properties/Members/Member'))) {
+            if ($membre.action -eq 'ADD' -and ((Test-ADRemedyPrincipalLarge ([string]$membre.sid)) -or (Test-ADRemedyPrincipalLarge ([string]$membre.name)))) {
+                Write-ADRemedyConstat ([string]$g.DisplayName) "Groups.xml : $($membre.name) ajouté à $sidGroupe"
+                [void]$membre.ParentNode.RemoveChild($membre)
+                $retires++
+            }
+        }
+    }
+    if ($retires -gt 0) {
+        Invoke-ADRemedyFichierSysvol -Chemin $chemin -NouveauContenu ([Text.Encoding]::UTF8.GetBytes($xml.OuterXml)) -GpoId ([string]$g.Id) `
+            -Action "Retirer $retires membre(s) « tout le monde » des groupes locaux" -Cible ([string]$g.DisplayName)
+    }
+}
+[% endblock %]

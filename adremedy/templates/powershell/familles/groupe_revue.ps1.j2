@@ -1,0 +1,25 @@
+[% extends 'script.ps1.j2' %]
+[% block corps %]
+Write-ADRemedyTitre 'Revue des comptes privilégiés'
+$revue = @()
+foreach ($sid in (Get-ADRemedySidPrivilegie)) {
+    try { $g = Get-ADGroup -Identity $sid @script:ParamServeur } catch { continue }
+    foreach ($m in @(Get-ADGroupMember -Identity ([string]$g.DistinguishedName) -Recursive @script:ParamServeur)) {
+        $o = Get-ADObject -Identity ([string]$m.DistinguishedName) -Properties lastLogonTimestamp, pwdLastSet, userAccountControl, servicePrincipalName, sAMAccountName, mail @script:ParamServeur
+        $revue += [pscustomobject]@{
+            Groupe = $g.Name; Compte = $o.sAMAccountName; Type = $m.objectClass
+            Actif = ((([int64]$o.userAccountControl) -band 2) -eq 0)
+            DerniereConnexionJours = Get-ADRemedyAgeJour $o.lastLogonTimestamp
+            MotDePasseJours = Get-ADRemedyAgeJour $o.pwdLastSet
+            MotDePassePermanent = ((([int64]$o.userAccountControl) -band 65536) -ne 0)
+            CompteDeService = (@($o.servicePrincipalName).Count -gt 0 -and $null -ne @($o.servicePrincipalName)[0])
+            Mail = $o.mail; Decision = ''
+        }
+    }
+}
+$uniques = @($revue | Select-Object -ExpandProperty Compte -Unique)
+Write-ADRemedyConstat 'Groupes privilégiés' "$($uniques.Count) compte(s) distinct(s) ayant des droits d'administration"
+if ($uniques.Count -gt 10) { Write-ADRemedyAlerte 'Plus de 10 comptes privilégiés : chaque compte doit être justifié par un besoin réel.' }
+Export-ADRemedyInventaire -Objets $revue -Nom 'revue_comptes_privilegies'
+Write-ADRemedyInfo 'Complétez la colonne « Decision » (garder / retirer) avec les responsables, puis retirez les droits non justifiés.'
+[% endblock %]

@@ -1,0 +1,37 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string]$CibleLien = 'Domaine',
+    [switch]$InclurePowerShell,
+    [string]$NomGpo = [= ('ADRemedy - ' ~ risk_id) | ps_str =][% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER CibleLien
+    Où lier la GPO : « Domaine », ou le DN de l'OU des postes de travail.
+
+.PARAMETER InclurePowerShell
+    Bloque aussi l'accès Internet de powershell.exe (vérifier d'abord les scripts d'administration).
+
+.PARAMETER NomGpo
+    Nom de la GPO dédiée.
+[% endblock %]
+[% block corps %]
+Initialize-ADRemedyModule @('NetSecurity')
+$Programmes = [= cfg.programmes | list | ps =]
+if ($InclurePowerShell) {
+    $Programmes += '%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe'
+    $Programmes += '%SystemRoot%\SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
+}
+
+Write-ADRemedyTitre 'Règles de pare-feu sortantes : moteurs de script vers Internet'
+$gpo = Get-ADRemedyGpo -Nom $NomGpo
+$magasin = "$($script:Domaine.DNSRoot)\$NomGpo"
+foreach ($p in $Programmes) {
+    $nomRegle = 'ADRemedy - Bloquer Internet - ' + (Split-Path -Leaf $p)
+    if ($p -like '*SysWOW64*') { $nomRegle += ' (32 bits)' }
+    $null = Invoke-ADRemedyAction -Cible $NomGpo -Action "Créer « $nomRegle »" -Bloc {
+        New-NetFirewallRule -PolicyStore $magasin -DisplayName $nomRegle -Direction Outbound -Program $p -RemoteAddress Internet -Action Block -Profile Any | Out-Null
+    }
+}
+Invoke-ADRemedyGpoLien -NomGpo $NomGpo -Gpo $gpo -Cible $CibleLien
+Write-ADRemedyAlerte 'Les réseaux internes (« Intranet ») restent autorisés. Testez sur une OU pilote avant de lier la GPO à tout le domaine.'
+[% endblock %]

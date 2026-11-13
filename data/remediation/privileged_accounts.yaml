@@ -1,0 +1,612 @@
+# Base de connaissances de remédiation — catégorie « Comptes à privilèges » (P-*)
+# Les champs sont décrits en tête de anomalies.yaml.
+
+P-AdminEmailOn:
+  titre: Comptes administrateurs disposant d'une adresse e-mail
+  danger: >-
+    Un compte admin qui reçoit des e-mails peut être piégé par un simple hameçonnage : le
+    pirate obtient directement des droits d'administration.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: compte_attribut
+  mode: assiste
+  actions:
+    - 'Séparer les comptes : un compte bureautique (mail, web) et un compte admin dédié sans messagerie.'
+    - Vider l'attribut mail des comptes administrateurs.
+  verification: Aucun membre de groupe privilégié n'a d'attribut mail renseigné.
+
+P-AdminLogin:
+  titre: Compte Administrateur natif utilisé au quotidien
+  danger: >-
+    Le compte Administrateur intégré est la première cible des attaquants ; l'utiliser au
+    quotidien expose son mot de passe sur de nombreuses machines.
+  gravite: haute
+  impact: modere
+  effort: moyen
+  famille: compte_admin_natif
+  mode: manuel
+  actions:
+    - Créer des comptes administrateurs nominatifs pour chaque administrateur.
+    - Changer le mot de passe du compte Administrateur et le conserver sous scellé (coffre).
+    - Repérer les services/tâches qui l'utilisent et les migrer vers des comptes dédiés.
+  precautions:
+    - Ne pas désactiver le compte avant d'avoir migré tous ses usages.
+  verification: lastLogonTimestamp du compte -500 n'évolue plus en dehors des urgences.
+
+P-AdminNum:
+  titre: Trop de comptes administrateurs
+  danger: Chaque compte admin supplémentaire est une porte d'entrée vers la prise de contrôle totale du domaine.
+  gravite: haute
+  impact: modere
+  effort: moyen
+  famille: groupe_revue
+  mode: manuel
+  actions:
+    - Exporter la liste des membres des groupes privilégiés (script de revue).
+    - Valider chaque membre avec son responsable et retirer les droits non justifiés.
+    - Mettre en place une délégation fine (OU) pour les tâches courantes.
+  verification: Moins de 10 membres cumulés dans les groupes privilégiés (objectif PME).
+
+P-AdminPwdTooOld:
+  titre: Mots de passe administrateurs inchangés depuis plus de 3 ans
+  danger: Plus un mot de passe admin est ancien, plus il a de chances d'avoir fuité sans qu'on le sache.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: compte_mdp_reset
+  mode: assiste
+  actions:
+    - Demander aux administrateurs concernés de changer leur mot de passe (forcer le changement à la prochaine connexion).
+    - Mettre en place une politique de rotation pour les comptes admins (FGPP).
+  verification: pwdLastSet de chaque compte admin date de moins d'un an.
+
+P-ControlPathIndirectEveryone:
+  titre: Chemin de prise de contrôle accessible à tous les utilisateurs
+  danger: >-
+    Une permission mal placée permet à n'importe quel utilisateur, par rebonds successifs,
+    d'arriver jusqu'aux droits d'administrateur du domaine.
+  gravite: critique
+  impact: modere
+  effort: moyen
+  famille: acl
+  mode: assiste
+  actions:
+    - Analyser le graphe de contrôle du rapport PingCastle pour identifier l'objet fautif.
+    - Retirer la permission d'écriture accordée à Everyone / Authenticated Users / Domain Users.
+  precautions:
+    - Sauvegarder l'ACL avant modification ; vérifier qu'une délégation légitime n'est pas en cause.
+  verification: Relancer PingCastle ; le chemin ne doit plus apparaître.
+
+P-ControlPathIndirectMany:
+  titre: Chemin de prise de contrôle accessible à un grand nombre de comptes
+  danger: De nombreux comptes peuvent, via des permissions en cascade, obtenir des privilèges élevés.
+  gravite: haute
+  impact: modere
+  effort: moyen
+  famille: acl
+  mode: assiste
+  actions:
+    - Identifier dans le rapport les objets qui donnent trop de droits d'écriture.
+    - Restreindre ces permissions selon le modèle de délégation.
+  verification: Relancer PingCastle ; le nombre de comptes concernés diminue fortement.
+
+P-DCOwner:
+  titre: Contrôleur de domaine avec un propriétaire incorrect
+  danger: Le propriétaire d'un objet DC peut réécrire ses permissions et en prendre le contrôle.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: acl_proprietaire
+  mode: auto
+  actions:
+    - Remettre « Domain Admins » comme propriétaire des objets ordinateurs des DC.
+  verification: (Get-Acl "AD:<DN du DC>").Owner vaut <DOMAINE>\Domain Admins.
+
+P-DNSAdmin:
+  titre: Groupe DnsAdmins non vide
+  danger: Avant le correctif d'octobre 2021, un membre de DnsAdmins pouvait faire exécuter du code par le service DNS du DC.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: groupe_membres
+  mode: assiste
+  actions:
+    - Vérifier que les DC sont à jour (CVE-2021-40469).
+    - Retirer les membres de DnsAdmins et passer par la délégation standard.
+  verification: Get-ADGroupMember DnsAdmins ne renvoie rien.
+
+P-DNSDelegation:
+  titre: Délégation explicite sur le service DNS
+  danger: Une délégation d'écriture sur l'objet DNS permettait historiquement une élévation de privilèges.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: acl
+  mode: assiste
+  actions:
+    - Vérifier que les DC sont à jour (CVE-2021-40469).
+    - Retirer la délégation d'écriture explicite sur CN=MicrosoftDNS.
+  verification: L'ACL de CN=MicrosoftDNS ne contient plus de délégation explicite non standard.
+
+P-DangerousExtendedRight:
+  titre: Droits étendus dangereux délégués sur une OU
+  danger: >-
+    Une délégation accorde des droits sensibles (réinitialisation de mot de passe, réplication…)
+    sur une partie de l'annuaire ; mal ciblée, elle permet de prendre le contrôle de comptes.
+  gravite: moyenne
+  impact: modere
+  effort: moyen
+  famille: acl
+  mode: assiste
+  actions:
+    - Justifier chaque délégation listée ; supprimer celles sans justification.
+    - Investiguer l'origine des délégations inconnues (possible trace de compromission).
+  verification: Relancer PingCastle ; les délégations restantes sont documentées.
+
+P-Delegated:
+  titre: Comptes administrateurs délégables
+  danger: >-
+    Un serveur configuré en délégation peut réutiliser l'identité d'un admin qui s'y connecte.
+    Compromettre ce serveur revient alors à compromettre l'administrateur.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: compte_uac
+  mode: auto
+  actions:
+    - Cocher « Le compte est sensible et ne peut pas être délégué » sur tous les comptes administrateurs.
+  precautions:
+    - 'Rare impact : une application qui aurait besoin de déléguer l''identité d''un admin cesserait de fonctionner.'
+  verification: Les comptes admins ont le bit NOT_DELEGATED (0x100000) dans userAccountControl.
+
+P-DelegationDCa2d2:
+  titre: Délégation contrainte vers un contrôleur de domaine
+  danger: Un compte autorisé à déléguer vers un service de DC peut s'authentifier sur le DC au nom de n'importe qui.
+  gravite: critique
+  impact: modere
+  effort: faible
+  famille: delegation
+  mode: assiste
+  actions:
+    - Retirer les SPN de DC de l'attribut msDS-AllowedToDelegateTo des comptes listés.
+  precautions:
+    - Identifier l'application qui utilisait cette délégation et proposer une alternative.
+  verification: Aucun compte n'a de SPN de DC dans msDS-AllowedToDelegateTo.
+
+P-DelegationDCsourcedeleg:
+  titre: Délégation basée sur les ressources (RBCD) configurée sur un DC
+  danger: Les comptes listés dans l'attribut RBCD d'un DC peuvent usurper n'importe quel utilisateur auprès de ce DC.
+  gravite: critique
+  impact: faible
+  effort: faible
+  famille: delegation
+  mode: auto
+  actions:
+    - Vider msDS-AllowedToActOnBehalfOfOtherIdentity sur tous les DC.
+  precautions:
+    - Une valeur inexpliquée est un indicateur de compromission ; investiguer.
+  verification: Get-ADComputer <DC> -Properties PrincipalsAllowedToDelegateToAccount renvoie vide.
+
+P-DelegationDCt2a4d:
+  titre: Délégation avec transition de protocole vers un DC
+  danger: Avec la transition de protocole, un compte peut obtenir un ticket pour le DC au nom de n'importe qui, sans même son mot de passe.
+  gravite: critique
+  impact: modere
+  effort: faible
+  famille: delegation
+  mode: assiste
+  actions:
+    - Retirer les SPN de DC de msDS-AllowedToDelegateTo et désactiver TRUSTED_TO_AUTH_FOR_DELEGATION.
+  verification: Aucun compte n'a de SPN de DC dans msDS-AllowedToDelegateTo.
+
+P-DelegationEveryone:
+  titre: Délégation accordée à tout le monde
+  danger: 'Une délégation d''administration est donnée à Everyone ou Authenticated Users : chaque utilisateur en hérite.'
+  gravite: haute
+  impact: modere
+  effort: faible
+  famille: acl
+  mode: assiste
+  actions:
+    - Remplacer le bénéficiaire de la délégation par un groupe ciblé.
+  verification: Relancer PingCastle ; la délégation n'apparaît plus.
+
+P-DelegationFileDeployed:
+  titre: Fichiers déployés par GPO modifiables par tous
+  danger: Un utilisateur peut remplacer un fichier déployé par GPO (MSI, script) et faire exécuter son code sur tous les postes.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: acl_fichier
+  mode: assiste
+  actions:
+    - Retirer les droits d'écriture des groupes larges sur les fichiers et dossiers cités.
+  verification: icacls sur le fichier ne montre plus de droit (M) ou (F) pour Everyone / Domain Users.
+
+P-DelegationGPOData:
+  titre: GPO modifiables par des utilisateurs standards
+  danger: Modifier une GPO permet d'exécuter du code sur toutes les machines où elle s'applique, y compris les DC.
+  gravite: critique
+  impact: faible
+  effort: faible
+  famille: acl_gpo
+  mode: assiste
+  actions:
+    - Retirer les permissions d'écriture des groupes larges sur l'objet GPO et son dossier SYSVOL.
+  verification: Get-GPPermission ne montre plus de GpoEdit pour des groupes larges.
+
+P-DelegationKeyAdmin:
+  titre: Permissions erronées introduites par la préparation AD 2016 (Key Admins)
+  danger: Un bug de adprep donne au groupe Key Admins des droits trop larges sur la racine du domaine.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: acl
+  mode: assiste
+  actions:
+    - Appliquer le correctif de permissions publié par Microsoft (MSRC) sur la racine du domaine.
+  verification: L'ACE Key Admins sur la racine est limitée à msDS-KeyCredentialLink.
+
+P-DelegationLoginScript:
+  titre: Scripts de connexion modifiables par des utilisateurs standards
+  danger: Un utilisateur peut modifier un script exécuté à l'ouverture de session d'autres utilisateurs (y compris des admins).
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: acl_fichier
+  mode: assiste
+  actions:
+    - Retirer les droits d'écriture des groupes larges sur les scripts et leurs dossiers.
+  verification: icacls ne montre plus d'écriture pour des groupes larges.
+
+P-DisplaySpecifier:
+  titre: Display Specifiers personnalisés hors SYSVOL
+  danger: Des scripts lancés par les consoles d'administration sont stockés à un emplacement modifiable ; un admin peut exécuter un code piégé.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: info
+  mode: manuel
+  actions:
+    - Déplacer les scripts dans SYSVOL et sécuriser leurs permissions.
+    - Mettre à jour les Display Specifiers pour pointer vers le nouvel emplacement.
+  verification: Relancer PingCastle ; la règle ne doit plus apparaître.
+
+P-DsHeuristicsAdminSDExMask:
+  titre: Protection AdminSDHolder désactivée pour certains groupes
+  danger: Des groupes d'opérateurs ne sont plus protégés ; leurs permissions peuvent être modifiées discrètement.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: dsheuristics
+  mode: assiste
+  actions:
+    - Remettre à 0 le 16e caractère de dSHeuristics.
+  verification: Le 16e caractère de dSHeuristics vaut 0.
+
+P-DsHeuristicsDoListObject:
+  titre: Mode DoListObject activé
+  danger: 'Information : ce mode change la manière dont les droits de lecture sont évalués ; mal maîtrisé, il complique la sécurité.'
+  gravite: faible
+  impact: modere
+  effort: faible
+  famille: dsheuristics
+  mode: assiste
+  actions:
+    - Si ce mode n'est pas voulu, remettre à 0 le 3e caractère de dSHeuristics.
+  verification: Le 3e caractère de dSHeuristics vaut 0.
+
+P-ExchangeAdminSDHolder:
+  titre: Exchange a modifié l'AdminSDHolder
+  danger: Les objets Exchange ont des droits sur tous les comptes protégés (admins) via l'AdminSDHolder.
+  gravite: moyenne
+  impact: modere
+  effort: faible
+  famille: acl
+  mode: assiste
+  actions:
+    - Retirer les ACE Exchange de l'objet AdminSDHolder après étude d'impact.
+  verification: L'ACL de CN=AdminSDHolder ne contient plus d'ACE Exchange.
+
+P-ExchangePrivEsc:
+  titre: Élévation de privilèges introduite par Exchange
+  danger: Le groupe « Exchange Windows Permissions » peut modifier les permissions de la racine du domaine et se donner les droits de réplication (DCSync).
+  gravite: critique
+  impact: modere
+  effort: faible
+  famille: acl
+  mode: assiste
+  actions:
+    - Passer l'ACE WriteDACL d'Exchange Windows Permissions en « Inherit Only » (script Fix-DomainObjectDACL.ps1 de Microsoft).
+    - Appliquer les dernières mises à jour cumulatives d'Exchange.
+  verification: L'ACE n'est plus effective sur l'objet racine du domaine.
+
+P-Inactive:
+  titre: Comptes administrateurs inactifs
+  danger: Un compte admin inutilisé n'est surveillé par personne ; s'il est compromis, personne ne le remarquera.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: groupe_membres
+  mode: assiste
+  actions:
+    - Retirer les comptes inactifs des groupes privilégiés.
+    - Désactiver les comptes administrateurs inutilisés.
+  verification: Aucun compte membre d'un groupe privilégié sans connexion depuis plus de 90 jours.
+
+P-Kerberoasting:
+  titre: Comptes administrateurs vulnérables au Kerberoasting
+  danger: >-
+    Tout utilisateur peut demander un ticket pour un compte possédant un SPN et casser son mot de
+    passe hors ligne. Si ce compte est administrateur, c'est le domaine entier qui tombe.
+  gravite: critique
+  impact: modere
+  effort: moyen
+  famille: compte_spn
+  mode: assiste
+  actions:
+    - Compte de service - le retirer des groupes privilégiés et lui donner un mot de passe de 25+ caractères (ou passer en gMSA).
+    - Compte humain - supprimer le SPN inutile.
+  precautions:
+    - Vérifier les services qui utilisent le SPN avant de le supprimer.
+  verification: Aucun membre de groupe privilégié n'a d'attribut servicePrincipalName.
+
+P-LoginDCEveryone:
+  titre: Ouverture de session sur les DC autorisée à tous
+  danger: N'importe quel utilisateur peut ouvrir une session sur un DC, première étape pour l'attaquer localement.
+  gravite: critique
+  impact: faible
+  effort: faible
+  famille: gpo_droits
+  mode: auto
+  actions:
+    - Retirer Everyone, Authenticated Users, Domain Users et Domain Computers des droits « Ouvrir une session localement » et « via les services Bureau à distance » sur les DC.
+  verification: secedit /export sur un DC - SeInteractiveLogonRight ne contient que des groupes d'administration.
+
+P-LogonDenied:
+  titre: Pas d'isolation des comptes administrateurs (tiering)
+  danger: Les admins du domaine peuvent se connecter sur des postes de travail ; leur mot de passe peut y être volé (mimikatz).
+  gravite: moyenne
+  impact: eleve
+  effort: moyen
+  famille: gpo_droits
+  mode: assiste
+  actions:
+    - Créer une GPO sur les OU postes et serveurs qui refuse l'ouverture de session (locale et RDP) aux groupes Domain Admins et Administrators.
+  precautions:
+    - Les admins doivent disposer d'un compte séparé pour l'administration des postes avant activation.
+  verification: SeDenyInteractiveLogonRight contient Domain Admins sur les postes.
+
+P-OperatorsEmpty:
+  titre: Groupes d'opérateurs non vides
+  danger: Les groupes Account/Server/Backup/Print Operators ont des droits indirects permettant de prendre le contrôle du domaine.
+  gravite: moyenne
+  impact: modere
+  effort: faible
+  famille: groupe_membres
+  mode: assiste
+  actions:
+    - Vider les groupes d'opérateurs et remplacer par une délégation fine sur les OU.
+  verification: Get-ADGroupMember sur chaque groupe d'opérateurs ne renvoie rien.
+
+P-PrivilegeEveryone:
+  titre: Privilèges dangereux accordés à tout le monde par GPO
+  danger: Des privilèges comme SeDebug ou SeBackup permettent d'extraire des mots de passe ou de lire n'importe quel fichier.
+  gravite: critique
+  impact: faible
+  effort: faible
+  famille: gpo_droits
+  mode: auto
+  actions:
+    - Retirer le privilège cité aux groupes larges dans la GPO concernée.
+  verification: Le privilège n'est plus accordé à Everyone, Authenticated Users, Domain Users ou Domain Computers.
+
+P-ProtectedUsers:
+  titre: Comptes privilégiés hors du groupe Protected Users
+  danger: Protected Users empêche le cache des identifiants, NTLM et la délégation ; sans lui, les mots de passe admins sont plus faciles à voler.
+  gravite: haute
+  impact: eleve
+  effort: moyen
+  famille: groupe_membres
+  mode: assiste
+  actions:
+    - Ajouter d'abord un seul compte admin de test et vérifier ses usages pendant quelques jours.
+    - Ajouter ensuite les autres comptes administrateurs humains (jamais les comptes de service).
+  precautions:
+    - Plus de NTLM, plus de DES/RC4, pas de cache hors ligne ; garder un compte admin « bris de glace » hors du groupe.
+  verification: Les admins humains apparaissent dans Get-ADGroupMember "Protected Users".
+  depend_de: [P-Delegated]
+
+P-RODCAdminRevealed:
+  titre: Secrets d'administrateurs présents sur un RODC
+  danger: Un contrôleur en lecture seule (souvent en site distant) détient le mot de passe d'un admin ; le voler suffit à compromettre le domaine.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: compte_mdp_reset
+  mode: assiste
+  actions:
+    - Réinitialiser le mot de passe des administrateurs dont les secrets ont été répliqués.
+    - Empêcher leur réplication future (P-RODCNeverReveal).
+  verification: msDS-RevealedList du RODC ne contient plus d'administrateurs.
+
+P-RODCAllowedGroup:
+  titre: Groupe « Allowed RODC Password Replication Group » non vide
+  danger: Les membres de ce groupe voient leurs secrets copiés sur tous les RODC.
+  gravite: moyenne
+  impact: modere
+  effort: faible
+  famille: groupe_membres
+  mode: assiste
+  actions:
+    - Vider le groupe et utiliser des groupes dédiés par RODC.
+  verification: Le groupe est vide.
+
+P-RODCDeniedGroup:
+  titre: Membres par défaut manquants dans « Denied RODC Password Replication Group »
+  danger: Des comptes sensibles risquent de voir leurs secrets copiés sur les RODC.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: groupe_membres
+  mode: auto
+  actions:
+    - Réajouter les membres par défaut manquants (Domain Admins, Enterprise Admins, Schema Admins, Cert Publishers, krbtgt…).
+  verification: Le groupe contient tous ses membres par défaut.
+
+P-RODCKrbtgtOrphan:
+  titre: Comptes krbtgt de RODC orphelins
+  danger: Des comptes krbtgt de RODC supprimés restent dans l'annuaire avec un secret encore valide.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: rodc
+  mode: assiste
+  actions:
+    - Vérifier que le RODC associé a bien été décommissionné (Get-ADDomainController -Filter {IsReadOnly -eq $true}).
+    - Supprimer le compte krbtgt_XXXXX orphelin.
+  verification: Chaque compte krbtgt_* est rattaché à un RODC existant.
+
+P-RODCNeverReveal:
+  titre: Protection « ne jamais révéler » incomplète sur les RODC
+  danger: Des groupes privilégiés pourraient voir leurs secrets répliqués sur un RODC.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: rodc
+  mode: auto
+  actions:
+    - Ajouter Administrators, Server/Account/Backup Operators et Denied RODC Password Replication Group à msDS-NeverRevealGroup.
+  verification: msDS-NeverRevealGroup de chaque RODC contient les groupes attendus.
+
+P-RODCRevealOnDemand:
+  titre: Groupe privilégié autorisé à être révélé sur un RODC
+  danger: Les secrets d'un groupe privilégié peuvent être copiés sur un RODC, souvent moins protégé physiquement.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: rodc
+  mode: auto
+  actions:
+    - Retirer le groupe ou l'utilisateur privilégié de msDS-RevealOnDemandGroup.
+  verification: msDS-RevealOnDemandGroup ne contient plus de compte privilégié.
+
+P-RODCSYSVOLWrite:
+  titre: RODC disposant d'un accès en écriture à SYSVOL
+  danger: Un RODC compromis pourrait modifier les GPO répliquées vers tout le domaine.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: rodc
+  mode: auto
+  actions:
+    - Passer msDFSR-ReadOnly à TRUE sur CN=Domain System Volume du RODC.
+  verification: msDFSR-ReadOnly vaut TRUE.
+
+P-RecoveryModeUnprotected:
+  titre: Ouverture de session automatique en console de récupération
+  danger: Quiconque a un accès physique peut démarrer en mode récupération et obtenir les droits administrateur sans mot de passe.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: auto
+  actions:
+    - Désactiver « Console de récupération - autoriser l'ouverture de session d'administration automatique ».
+  verification: SecurityLevel = 0 dans HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Setup\RecoveryConsole.
+
+P-RecycleBin:
+  titre: Corbeille Active Directory non activée
+  danger: Une suppression accidentelle ou malveillante d'objets (OU entière) ne peut pas être annulée simplement.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: foret
+  mode: assiste
+  actions:
+    - Vérifier le niveau fonctionnel de forêt (2008 R2 minimum).
+    - Activer la corbeille avec Enable-ADOptionalFeature 'Recycle Bin Feature'.
+  precautions:
+    - Opération irréversible (mais sans risque pour la production).
+  verification: (Get-ADOptionalFeature 'Recycle Bin Feature').EnabledScopes n'est pas vide.
+
+P-SchemaAdmin:
+  titre: Groupe Schema Admins non vide
+  danger: Une modification du schéma est irréversible et peut obliger à reconstruire la forêt ; ce droit doit être vide par défaut.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: groupe_membres
+  mode: auto
+  actions:
+    - Retirer tous les membres de Schema Admins ; ne les ajouter que temporairement lors d'une extension de schéma.
+  verification: Get-ADGroupMember "Schema Admins" ne renvoie rien.
+
+P-ServiceDomainAdmin:
+  titre: Comptes à mot de passe non expirant parmi les administrateurs du domaine
+  danger: Un compte de service admin dont le mot de passe ne change jamais est une cible de choix ; s'il fuit, l'accès est permanent.
+  gravite: haute
+  impact: modere
+  effort: moyen
+  famille: groupe_membres
+  mode: assiste
+  actions:
+    - Retirer les comptes de service du groupe Domain Admins et leur donner seulement les droits nécessaires.
+    - Remplacer par des gMSA (rotation automatique du mot de passe).
+  precautions:
+    - Identifier les services et tâches planifiées qui utilisent ces comptes avant de retirer les droits.
+  verification: Aucun membre de Domain Admins n'a PasswordNeverExpires à True.
+
+P-TrustedCredManAccessPrivilege:
+  titre: Privilège « Accéder au gestionnaire d'informations d'identification » accordé
+  danger: Ce privilège permet de lire les identifiants enregistrés des utilisateurs.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: gpo_droits
+  mode: auto
+  actions:
+    - Retirer l'attribution SeTrustedCredManAccessPrivilege dans la GPO citée.
+  verification: SeTrustedCredManAccessPrivilege n'est plus attribué.
+
+P-UnconstrainedDelegation:
+  titre: Délégation Kerberos non contrainte
+  danger: >-
+    Un serveur en délégation non contrainte garde en mémoire les tickets de tous ceux qui s'y
+    connectent, y compris les admins et les DC. Le compromettre donne le domaine.
+  gravite: critique
+  impact: modere
+  effort: moyen
+  famille: delegation
+  mode: assiste
+  actions:
+    - Identifier les services qui ont réellement besoin de délégation.
+    - Retirer TrustedForDelegation et, si besoin, configurer une délégation contrainte vers les seuls services utiles.
+  precautions:
+    - Une application web à double saut (IIS vers SQL) peut cesser de fonctionner sans délégation contrainte de remplacement.
+  verification: Get-ADComputer -Filter {TrustedForDelegation -eq $true} ne renvoie que des DC.
+
+P-UnkownDelegation:
+  titre: Délégation vers un compte qui n'existe plus
+  danger: Une délégation pointe vers un SID inconnu ; si un attaquant recrée ou réutilise ce SID (migration), il hérite des droits.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: acl
+  mode: auto
+  actions:
+    - Supprimer les ACE dont le bénéficiaire est un SID non résolu.
+  verification: Relancer PingCastle ; la délégation n'apparaît plus.
+
+P-UnprotectedOU:
+  titre: OU non protégées contre la suppression accidentelle
+  danger: Une mauvaise manipulation peut supprimer d'un coup une OU avec tous ses utilisateurs et ordinateurs.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: ou_protection
+  mode: auto
+  actions:
+    - Activer « Protéger l'objet des suppressions accidentelles » sur toutes les OU.
+  verification: Get-ADOrganizationalUnit -Filter * -Properties ProtectedFromAccidentalDeletion | Where {-not $_.ProtectedFromAccidentalDeletion} ne renvoie rien.

@@ -1,0 +1,29 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string[]]$Exclure = @()[% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER Exclure
+    Comptes (sAMAccountName) dont le SPN doit être conservé (service réellement utilisé :
+    le retirer plutôt des groupes privilégiés et lui donner un mot de passe de 25+ caractères).
+[% endblock %]
+[% block corps %]
+Write-ADRemedyTitre 'Comptes administrateurs exposés au Kerberoasting'
+$cibles = @()
+foreach ($m in (Get-ADRemedyMembrePrivilegie)) {
+    if ($m.objectClass -ne 'user') { continue }
+    $o = Get-ADObject -Identity ([string]$m.DistinguishedName) -Properties servicePrincipalName, sAMAccountName, pwdLastSet @script:ParamServeur
+    if (@($o.servicePrincipalName).Count -gt 0 -and $null -ne @($o.servicePrincipalName)[0]) { $cibles += $o }
+}
+Write-ADRemedyInfo "$($cibles.Count) compte(s) administrateur(s) avec un SPN."
+foreach ($c in $cibles) {
+    $nom = [string]$c.sAMAccountName
+    $age = Get-ADRemedyAgeJour $c.pwdLastSet
+    Write-ADRemedyConstat $nom ("SPN : {0} ; mot de passe changé il y a {1} jour(s)" -f (@($c.servicePrincipalName) -join ', '), $age)
+    if ($Exclure -contains $nom) {
+        Write-ADRemedyLog -Cible $nom -Action 'Retirer les SPN' -Resultat 'Ignoré' -Message 'exclu : retirer le compte des groupes privilégiés et allonger son mot de passe (25+ caractères) ou passer en gMSA'
+        continue
+    }
+    Invoke-ADRemedyAttribut -DN ([string]$c.DistinguishedName) -Effacer @('servicePrincipalName') -Action 'Retirer les SPN (le compte n''est plus « kerberoastable »)' -Cible $nom
+}
+[% endblock %]

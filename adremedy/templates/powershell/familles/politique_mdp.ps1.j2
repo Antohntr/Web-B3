@@ -1,0 +1,79 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %][% if cfg.strategie == 'longueur' %],
+    [int]$Longueur = 12[% elif cfg.strategie == 'fgpp_service' %],
+    [int]$LongueurService = 20,
+    [switch]$AjouterComptesSpn[% endif %][% endblock %]
+[% block aide_parametres %][% if cfg.strategie == 'longueur' %]
+
+.PARAMETER Longueur
+    Longueur minimale à imposer (ANSSI : 12 caractères minimum pour un compte utilisateur).
+[% elif cfg.strategie == 'fgpp_service' %]
+
+.PARAMETER LongueurService
+    Longueur minimale du mot de passe des comptes de service.
+
+.PARAMETER AjouterComptesSpn
+    Ajoute au groupe les comptes utilisateurs portant un SPN (comptes de service probables).
+[% endif %][% endblock %]
+[% block corps %]
+[% if cfg.strategie == 'fgpp_service' %]
+Write-ADRemedyTitre 'Stratégie de mot de passe dédiée aux comptes de service'
+$existantes = @(Get-ADFineGrainedPasswordPolicy -Filter * @script:ParamServeur | Where-Object { [int]$_.'msDS-MinimumPasswordLength' -ge $LongueurService -or [int]$_.MinPasswordLength -ge $LongueurService })
+if ($existantes.Count -gt 0) {
+    Write-ADRemedyInfo "Une stratégie affinée de $LongueurService caractères ou plus existe déjà : $($existantes[0].Name)."
+} else {
+    $nomGroupe = 'ADRemedy-ComptesDeService'
+    $dnGroupe = "CN=$nomGroupe,$($script:Domaine.UsersContainer)"
+    $groupe = $null
+    try { $groupe = Get-ADGroup -Identity $dnGroupe @script:ParamServeur } catch { Write-Verbose 'groupe à créer' }
+    if (-not $groupe) {
+        $null = Invoke-ADRemedyAction -Cible $nomGroupe -Action 'Créer le groupe des comptes de service' -TypeSauvegarde 'ObjetCree' -Avant @{ DN = $dnGroupe } -Bloc {
+            New-ADGroup -Name $nomGroupe -GroupScope Global -GroupCategory Security -Path $script:Domaine.UsersContainer -Description 'Comptes de service (stratégie de mot de passe ADRemedy)' @script:ParamServeur
+        }
+    }
+    $dnFgpp = "CN=$nomGroupe,CN=Password Settings Container,CN=System,$($script:Domaine.DistinguishedName)"
+    $null = Invoke-ADRemedyAction -Cible $nomGroupe -Action "Créer la stratégie affinée ($LongueurService caractères)" -TypeSauvegarde 'ObjetCree' -Avant @{ DN = $dnFgpp } -Bloc {
+        New-ADFineGrainedPasswordPolicy -Name $nomGroupe -Precedence 10 -MinPasswordLength $LongueurService -ComplexityEnabled $true `
+            -ReversibleEncryptionEnabled $false -PasswordHistoryCount 24 -Description 'Comptes de service — ADRemedy' @script:ParamServeur
+        Add-ADFineGrainedPasswordPolicySubject -Identity $nomGroupe -Subjects $nomGroupe @script:ParamServeur
+    }
+    if ($AjouterComptesSpn) {
+        foreach ($c in @(Get-ADObject -LDAPFilter '(&(objectCategory=person)(objectClass=user)(servicePrincipalName=*))' -Properties sAMAccountName @script:ParamServeur)) {
+            Invoke-ADRemedyMembre -Groupe $dnGroupe -Membre ([string]$c.DistinguishedName) -Operation 'Ajoute' -Libelle $nomGroupe
+        }
+    }
+    Write-ADRemedyAlerte 'La nouvelle longueur s''applique au prochain changement de mot de passe : préférez des gMSA (rotation automatique).'
+}
+[% else %]
+$Cle = [= cfg.cle | ps_str =]
+Write-ADRemedyTitre 'Politique de mot de passe définie dans les GPO'
+foreach ($m in (Get-ADRemedyGptTmplListe)) {
+    if (-not $m.Sections.Contains('System Access')) { continue }
+    $nouvelles = New-Object System.Collections.ArrayList
+    $modifie = $false
+    foreach ($ligne in $m.Sections['System Access']) {
+        $nom = ($ligne -split '=', 2)[0].Trim()
+        $valeur = (($ligne -split '=', 2)[1]).Trim()
+        if ($nom -ne $Cle) { [void]$nouvelles.Add($ligne); continue }
+[% if cfg.strategie == 'longueur' %]
+        if ([int]$valeur -ge [= cfg.seuil | ps =]) { [void]$nouvelles.Add($ligne); continue }
+        Write-ADRemedyConstat ([string]$m.Gpo.DisplayName) "$nom = $valeur"
+        [void]$nouvelles.Add("$nom = $Longueur")
+[% else %]
+        if ($valeur -eq [= cfg.valeur_sure | ps_str =]) { [void]$nouvelles.Add($ligne); continue }
+        Write-ADRemedyConstat ([string]$m.Gpo.DisplayName) "$nom = $valeur"
+        [void]$nouvelles.Add("$nom = " + [= cfg.valeur_sure | ps_str =])
+[% endif %]
+        $modifie = $true
+    }
+    if ($modifie) {
+        $m.Sections['System Access'] = $nouvelles
+        Invoke-ADRemedyFichierSysvol -Chemin $m.Chemin -NouveauContenu (ConvertTo-ADRemedyOctetsGptTmpl $m.Sections) -GpoId ([string]$m.Gpo.Id) `
+            -Action [= cfg.libelle | ps_str =] -Cible ([string]$m.Gpo.DisplayName)
+    }
+}
+[% if cfg.alerte is defined %]
+Write-ADRemedyAlerte [= cfg.alerte | ps_str =]
+[% endif %]
+[% endif %]
+[% endblock %]

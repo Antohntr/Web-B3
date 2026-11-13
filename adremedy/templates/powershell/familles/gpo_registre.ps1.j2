@@ -1,0 +1,24 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string]$CibleLien = 'Domaine',
+    [string]$NomGpo = [= ('ADRemedy - ' ~ risk_id) | ps_str =][% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER CibleLien
+    Où lier la GPO : « Domaine », « DC » ou le DN d'une OU (test progressif conseillé).
+
+.PARAMETER NomGpo
+    Nom de la GPO dédiée.
+[% endblock %]
+[% block corps %]
+# Descripteur de sécurité calculé par ADRemedy à partir du SDDL suivant :
+#   [= cfg.sddl | ps_comment =]
+$Valeur = [Convert]::FromBase64String([= cfg.sddl | sddl_binaire_b64 | ps_str =])
+
+Write-ADRemedyTitre 'Valeur de registre de durcissement'
+Write-ADRemedyInfo ("{0}\{1} (binaire, {2} octets)" -f [= cfg.cle | ps_str =], [= cfg.nom | ps_str =], $Valeur.Length)
+$gpo = Get-ADRemedyGpo -Nom $NomGpo
+Invoke-ADRemedyGpoRegistre -NomGpo $NomGpo -Gpo $gpo -Cle [= cfg.cle | ps_str =] -Nom [= cfg.nom | ps_str =] -Type 'Binary' -Valeur $Valeur
+Invoke-ADRemedyGpoLien -NomGpo $NomGpo -Gpo $gpo -Cible $CibleLien -Appliquee
+Write-ADRemedyAlerte [= cfg.alerte | ps_str =]
+[% endblock %]

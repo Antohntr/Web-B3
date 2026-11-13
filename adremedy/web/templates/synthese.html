@@ -1,0 +1,76 @@
+{% extends 'base.html' %}
+{% import '_macros.html' as m with context %}
+{% block titre %}Synthèse — {{ rapport.domain.fqdn }}{% endblock %}
+{% block body_attrs %} data-suivi="{{ rapport.domain.fqdn }}|{{ rapport.generation_date.isoformat() if rapport.generation_date else analyse.nom_fichier }}"{% endblock %}
+{% block contenu %}
+{% include '_bandeau.html' %}
+
+{% if rapport.warnings %}
+<section class="alerte alerte--attention" aria-labelledby="avert-titre">
+  <h2 id="avert-titre">{{ rapport.warnings|length }} avertissement{{ 's' if rapport.warnings|length > 1 }} de lecture</h2>
+  <ul>{% for w in rapport.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+<div class="grille-synthese">
+  <section class="carte" aria-labelledby="score-titre">
+    <h2 id="score-titre">Score global</h2>
+    {{ m.score_bloc(rapport.scores.global_score) }}
+    <p class="discret">0 = parfait, 100 = critique. Le score global est celui de la <strong>pire</strong> catégorie.</p>
+  </section>
+  <section class="carte" aria-labelledby="cat-titre">
+    <h2 id="cat-titre">Scores par catégorie</h2>
+    <dl class="categories">
+      {% for cle, valeur in rapport.scores.by_category().items() %}
+      <div class="categories__ligne">
+        <dt>{{ CATEGORIES[cle] }}</dt>
+        <dd>{{ m.barre(valeur, CATEGORIES[cle]) }}<span class="categories__valeur">{{ valeur }}<span class="discret">/100</span></span></dd>
+      </div>
+      {% endfor %}
+    </dl>
+  </section>
+</div>
+
+{% set compte = [0] %}{% for n in [1, 2, 3, 4] %}{% set _ = compte.append(par_semaine[n]|length) %}{% endfor %}
+<section class="carte" aria-labelledby="traj-h">
+  <h2 id="traj-h">Trajectoire si le plan est suivi</h2>
+  {{ m.trajectoire(plan, compte) }}
+</section>
+
+<section class="carte" aria-labelledby="repart-titre">
+  <h2 id="repart-titre">{{ plan.actions|length }} faille{{ 's' if plan.actions|length > 1 }} à traiter</h2>
+  {% if not plan.actions %}
+  <p>Aucune règle PingCastle n'est déclenchée : rien à corriger. Relancez un audit régulièrement.</p>
+  {% else %}
+  <div class="tableau-defilant">
+  <table class="tableau">
+    <caption class="visuellement-cache">Répartition des actions par semaine et par gravité</caption>
+    <thead><tr><th scope="col">Étape</th><th scope="col">Actions</th>{% for g in ['critique', 'haute', 'moyenne', 'faible'] %}<th scope="col">{{ LABELS[g] }}</th>{% endfor %}<th scope="col">Réalisées</th></tr></thead>
+    <tbody>
+    {% for num, actions in par_semaine.items() %}{% if actions or num != 5 %}
+      <tr>
+        <th scope="row"><a href="{{ url_for('site.plan_semaines', semaine=num) }}">{{ SEMAINES[num][0] }}</a></th>
+        <td>{{ actions|length }}</td>
+        {% for g in ['critique', 'haute', 'moyenne', 'faible'] %}<td>{{ actions|selectattr('gravite', 'equalto', g)|list|length or '—' }}</td>{% endfor %}
+        <td><span data-compteur="{{ actions|map(attribute='rule.risk_id')|join(' ') }}">—</span></td>
+      </tr>
+    {% endif %}{% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="actions-ligne"><a class="bouton bouton--principal" href="{{ url_for('site.plan_semaines') }}">Voir le plan</a></p>
+  {% endif %}
+</section>
+
+<section class="carte carte--discrete" aria-labelledby="meta-titre">
+  <h2 id="meta-titre">À propos du rapport</h2>
+  <dl class="meta">
+    <div><dt>Domaine</dt><dd class="mono">{{ rapport.domain.fqdn or '—' }}{% if rapport.domain.netbios_name %} ({{ rapport.domain.netbios_name }}){% endif %}</dd></div>
+    <div><dt>Forêt</dt><dd class="mono">{{ rapport.domain.forest_fqdn or '—' }}</dd></div>
+    <div><dt>Date de l'audit</dt><dd>{{ rapport.generation_date.strftime('%d/%m/%Y %H:%M') if rapport.generation_date else 'inconnue' }}</dd></div>
+    <div><dt>Version de PingCastle</dt><dd>{{ rapport.engine_version or '—' }}</dd></div>
+    <div><dt>Contrôleurs de domaine</dt><dd>{{ rapport.domain.number_of_dc if rapport.domain.number_of_dc is not none else '—' }}</dd></div>
+    <div><dt>Niveau de maturité PingCastle</dt><dd>{{ rapport.maturity_level if rapport.maturity_level is not none else '—' }} <span class="discret">(1 = faible, 5 = élevé)</span></dd></div>
+  </dl>
+</section>
+{% endblock %}

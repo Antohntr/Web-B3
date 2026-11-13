@@ -1,0 +1,10 @@
+# Fins de ligne : PowerShell sous Windows attend du CRLF
+*.ps1 text eol=crlf
+*.py  text eol=lf
+*.md  text eol=lf
+*.yaml text eol=lf
+*.iss text eol=crlf
+*.docx binary
+*.pdf binary
+*.png binary
+*.ico binary

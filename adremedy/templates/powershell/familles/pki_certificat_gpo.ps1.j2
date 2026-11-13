@@ -1,0 +1,76 @@
+[% extends 'script.ps1.j2' %]
+[% block corps %]
+$Critere = [= cfg.critere | ps_str =]          # signature | dsa | rsa | exposant
+$Oids    = [= cfg.oids | default([]) | list | ps =]
+$Racine  = [= cfg.racine | default('toutes') | ps_str =]   # oui | non | toutes
+$TailleMin = [= cfg.taille_min | default(0) | ps =]
+$TailleMax = [= cfg.taille_max | default(0) | ps =]
+$Magasins = @('Root', 'CA', 'Trust', 'TrustedPeople', 'TrustedPublisher')
+
+function ConvertFrom-ADRemedyBlobCertificat([byte[]]$Blob) {
+    <# Le « Blob » d'un certificat distribué par GPO est une suite de propriétés
+       (identifiant, réservé, longueur, données) ; la propriété 32 contient le certificat DER. #>
+    $i = 0
+    while ($i + 12 -le $Blob.Length) {
+        $id = [BitConverter]::ToUInt32($Blob, $i)
+        $longueur = [BitConverter]::ToUInt32($Blob, $i + 8)
+        if ($i + 12 + $longueur -gt $Blob.Length) { break }
+        if ($id -eq 32) {
+            $der = New-Object byte[] $longueur
+            [Array]::Copy($Blob, $i + 12, $der, 0, $longueur)
+            return (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 -ArgumentList (, $der))
+        }
+        $i += 12 + $longueur
+    }
+    return $null
+}
+
+function Test-ADRemedyCertificatFaible($Certificat) {
+    $estRacine = ($Certificat.Subject -eq $Certificat.Issuer)
+    if ($Racine -eq 'oui' -and -not $estRacine) { return $false }
+    if ($Racine -eq 'non' -and $estRacine) { return $false }
+    switch ($Critere) {
+        'signature' { return ($Oids -contains $Certificat.SignatureAlgorithm.Value) }
+        'dsa'       { return ($Certificat.PublicKey.Oid.Value -eq '1.2.840.10040.4.1') }
+        'rsa' {
+            if ($Certificat.PublicKey.Oid.Value -ne '1.2.840.113549.1.1.1') { return $false }
+            $taille = 8 * [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($Certificat).ExportParameters($false).Modulus.Length
+            return ($taille -ge $TailleMin -and $taille -lt $TailleMax)
+        }
+        'exposant' {
+            if ($Certificat.PublicKey.Oid.Value -ne '1.2.840.113549.1.1.1') { return $false }
+            $e = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($Certificat).ExportParameters($false).Exponent
+            $valeur = [int64]0
+            foreach ($o in $e) { $valeur = $valeur * 256 + $o }
+            return ($valeur -lt 65537)
+        }
+    }
+    return $false
+}
+
+Write-ADRemedyTitre 'Certificats distribués par GPO'
+$trouves = 0
+foreach ($g in (Get-ADRemedyGpoListe)) {
+    foreach ($magasin in $Magasins) {
+        $base = "HKLM\SOFTWARE\Policies\Microsoft\SystemCertificates\$magasin\Certificates"
+        foreach ($cle in @(Get-GPRegistryValue -Guid $g.Id -Domain $script:Domaine.DNSRoot -Key $base -ErrorAction SilentlyContinue | Where-Object { -not $_.ValueName })) {
+            $chemin = [string]$cle.KeyPath
+            $blob = Get-GPRegistryValue -Guid $g.Id -Domain $script:Domaine.DNSRoot -Key $chemin -ValueName 'Blob' -ErrorAction SilentlyContinue
+            if (-not $blob) { continue }
+            $certificat = $null
+            try { $certificat = ConvertFrom-ADRemedyBlobCertificat ([byte[]]$blob.Value) } catch { $certificat = $null }
+            if (-not $certificat) { Write-ADRemedyInfo "$($g.DisplayName) : certificat illisible dans $chemin (ignoré)."; continue }
+            if (-not (Test-ADRemedyCertificatFaible $certificat)) { continue }
+            $trouves++
+            Write-ADRemedyConstat ([string]$g.DisplayName) ("magasin {0} : {1} (empreinte {2}, signature {3}, expire le {4:dd/MM/yyyy})" -f $magasin, $certificat.Subject, $certificat.Thumbprint, $certificat.SignatureAlgorithm.FriendlyName, $certificat.NotAfter)
+            $avant = @{ Id = [string]$g.Id; Domaine = [string]$script:Domaine.DNSRoot; Cle = $chemin; Nom = 'Blob'; TypeRegistre = 'Binary'; Existait = $true; Valeur = (ConvertTo-ADRemedyValeur ([byte[]]$blob.Value)) }
+            $idGpo = $g.Id
+            $null = Invoke-ADRemedyAction -Cible ([string]$g.DisplayName) -Action "Retirer le certificat $($certificat.Thumbprint) du magasin $magasin" -TypeSauvegarde 'GPOValeurRegistre' -Avant $avant -Bloc {
+                Remove-GPRegistryValue -Guid $idGpo -Domain $script:Domaine.DNSRoot -Key $chemin -ValueName 'Blob' | Out-Null
+            }
+        }
+    }
+}
+Write-ADRemedyInfo "$trouves certificat(s) concerné(s)."
+if ($trouves -gt 0) { Write-ADRemedyAlerte 'Réémettez si nécessaire les certificats qui dépendaient de ceux retirés, avec une clé RSA 2048+ et SHA-256.' }
+[% endblock %]

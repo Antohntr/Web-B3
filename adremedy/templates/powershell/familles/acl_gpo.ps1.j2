@@ -1,0 +1,21 @@
+[% extends 'script.ps1.j2' %]
+[% block corps %]
+Write-ADRemedyTitre 'GPO modifiables par des groupes « tout le monde »'
+$droitsEcriture = @('GpoEdit', 'GpoEditDeleteModifySecurity', 'GpoCustom')
+foreach ($g in (Get-ADRemedyGpoListe)) {
+    foreach ($perm in @(Get-GPPermission -Guid $g.Id -Domain $script:Domaine.DNSRoot -All)) {
+        $sid = Get-ADRemedySidTexte $perm.Trustee.Sid
+        if ((Get-ADRemedySidLarge) -notcontains $sid) { continue }
+        if ($droitsEcriture -notcontains [string]$perm.Permission) { continue }
+        $nom = [string]$perm.Trustee.Name
+        Write-ADRemedyConstat ([string]$g.DisplayName) "$nom dispose du droit $($perm.Permission)"
+        $avant = @{ Id = [string]$g.Id; Domaine = [string]$script:Domaine.DNSRoot; Cible = $nom; TypeCible = 'Group'; Niveau = [string]$perm.Permission }
+        $idGpo = $g.Id
+        # GpoApply conserve la lecture et l'application de la GPO, sans droit de modification.
+        $null = Invoke-ADRemedyAction -Cible ([string]$g.DisplayName) -Action "Ramener $nom à « Appliquer la stratégie »" -TypeSauvegarde 'GPOPermission' -Avant $avant -Bloc {
+            Set-GPPermission -Guid $idGpo -Domain $script:Domaine.DNSRoot -TargetName $nom -TargetType Group -PermissionLevel GpoApply -Replace | Out-Null
+        }
+    }
+}
+Write-ADRemedyInfo 'Vérifiez aussi les droits NTFS du dossier de la GPO dans SYSVOL (même principe).'
+[% endblock %]

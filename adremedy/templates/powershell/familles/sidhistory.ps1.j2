@@ -1,0 +1,68 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string[]]$Exclure = @(),
+    [string[]]$DomainesSid = @()[% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER Exclure
+    Comptes (sAMAccountName) dont le SIDHistory doit être conservé (migration en cours).
+
+.PARAMETER DomainesSid
+    SID de domaines (S-1-5-21-x-y-z) à traiter. Par défaut : ceux correspondant à la règle.
+[% endblock %]
+[% block corps %]
+$Strategie = [= cfg.strategie | ps_str =]
+
+function ConvertFrom-ADRemedySidOctet([byte[]]$Octets) {
+    <# SID binaire -> texte, sans classe .NET (compatible toutes plateformes). #>
+    if (-not $Octets -or $Octets.Length -lt 8) { return '' }
+    $autorite = [uint64]0
+    for ($i = 2; $i -lt 8; $i++) { $autorite = ($autorite -shl 8) + $Octets[$i] }
+    $texte = "S-$($Octets[0])-$autorite"
+    for ($i = 0; $i -lt $Octets[1]; $i++) { $texte += '-' + [BitConverter]::ToUInt32($Octets, 8 + 4 * $i) }
+    return $texte
+}
+function Get-ADRemedyDomaineDuSid([string]$Sid) {
+    if ($Sid -match '^(S-1-5-21-\d+-\d+-\d+)-\d+$') { return $Matches[1] }
+    return $Sid
+}
+
+# Domaines connus : le domaine courant et les domaines approuvés.
+$connus = @{}
+$connus[$script:DomaineSid] = [string]$script:Domaine.DNSRoot
+foreach ($t in @(Get-ADObject -LDAPFilter '(objectClass=trustedDomain)' -Properties trustPartner, securityIdentifier @script:ParamServeur)) {
+    if ($t.securityIdentifier) { $connus[(ConvertFrom-ADRemedySidOctet ([byte[]]$t.securityIdentifier))] = [string]$t.trustPartner }
+}
+
+Write-ADRemedyTitre 'Objets portant un SIDHistory'
+$objets = @(Get-ADObject -LDAPFilter '(sIDHistory=*)' -Properties sAMAccountName, sIDHistory @script:ParamServeur)
+Write-ADRemedyInfo "$($objets.Count) objet(s) avec SIDHistory."
+$inventaire = @()
+foreach ($o in $objets) {
+    $nom = [string]$o.sAMAccountName
+    foreach ($v in @($o.sIDHistory | Where-Object { $_ })) {
+        $sid = Get-ADRemedySidTexte $v
+        $domaine = Get-ADRemedyDomaineDuSid $sid
+        $rid = [int64](Get-ADRemedyRid $sid)
+        $dangereux = ($sid -like 'S-1-5-32-*') -or ($domaine -ne $sid -and $rid -lt 1000) -or ($sid -notlike 'S-1-5-21-*')
+        $concerne = switch ($Strategie) {
+            'tous'           { $true }
+            'dangereux'      { $dangereux }
+            'meme_domaine'   { $domaine -eq $script:DomaineSid }
+            'domaine_inconnu'{ -not $connus.ContainsKey($domaine) }
+        }
+        if ($DomainesSid.Count -gt 0) { $concerne = $concerne -and ($DomainesSid -contains $domaine) }
+        $inventaire += [pscustomobject]@{ Compte = $nom; Sid = $sid; Domaine = $(if ($connus.ContainsKey($domaine)) { $connus[$domaine] } else { "inconnu ($domaine)" }); Dangereux = $dangereux; Traite = [bool]$concerne }
+        if (-not $concerne) { continue }
+        Write-ADRemedyConstat $nom ("SIDHistory {0}{1}" -f $sid, $(if ($dangereux) { ' (SID privilégié !)' } else { '' }))
+        if ($Exclure -contains $nom) { Write-ADRemedyLog -Cible $nom -Action 'Retirer le SIDHistory' -Resultat 'Ignoré' -Message 'exclu par -Exclure'; continue }
+        $dn = [string]$o.DistinguishedName
+        $null = Invoke-ADRemedyAction -Cible $nom -Action "Retirer la valeur SIDHistory $sid" -TypeSauvegarde 'Irreversible' `
+            -Avant @{ Description = "SIDHistory $sid retiré de $dn (une valeur SIDHistory ne peut être réécrite que par une migration ADMT)" } -Bloc {
+            Set-ADObject -Identity $dn -Remove @{ sIDHistory = $sid } -ErrorAction Stop @script:ParamServeur
+        }
+    }
+}
+Export-ADRemedyInventaire -Objets $inventaire -Nom 'sidhistory'
+Write-ADRemedyAlerte 'Avant de retirer un SIDHistory hérité d''une migration, ré-attribuez les droits (partages, ACL) au nouveau SID.'
+[% endblock %]

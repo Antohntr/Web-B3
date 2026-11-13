@@ -1,0 +1,70 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %][% if cfg.strategie == 'refus_admins' %],
+    [string[]]$OUCibles = @(),
+    [string]$NomGpo = [= ('ADRemedy - ' ~ risk_id) | ps_str =][% endif %][% endblock %]
+[% block aide_parametres %][% if cfg.strategie == 'refus_admins' %]
+
+.PARAMETER OUCibles
+    DN des OU contenant les POSTES et SERVEURS membres (jamais l'OU Domain Controllers) où les
+    comptes Admins du domaine ne doivent plus pouvoir ouvrir de session.
+
+.PARAMETER NomGpo
+    Nom de la GPO de refus d'ouverture de session.
+[% endif %][% endblock %]
+[% block corps %]
+$Privileges = [= cfg.privileges | default([]) | list | ps =]
+
+[% if cfg.strategie == 'refus_admins' %]
+Write-ADRemedyTitre 'Isolation des comptes administrateurs (tiering)'
+$sids = @("*$script:DomaineSid-512", "*$script:DomaineSid-519")
+$contenu = "[Unicode]`r`nUnicode=yes`r`n[Privilege Rights]`r`n"
+foreach ($p in $Privileges) { $contenu += "$p = $($sids -join ',')`r`n" }
+$contenu += "[Version]`r`nsignature=`"`$CHICAGO`$`"`r`nRevision=1`r`n"
+foreach ($p in $Privileges) { Write-ADRemedyInfo "$p = Admins du domaine, Administrateurs de l'entreprise" }
+if ($OUCibles.Count -eq 0) {
+    Write-ADRemedyAlerte 'Précisez les OU des postes et serveurs avec -OUCibles (jamais l''OU Domain Controllers). Aucune GPO créée.'
+} else {
+    $gpo = Get-ADRemedyGpo -Nom $NomGpo
+    if ($gpo) {
+        $chemin = Get-ADRemedyCheminFichierGpo ([string]$gpo.Id) 'Machine\Microsoft\Windows NT\SecEdit\GptTmpl.inf'
+        $octets = [byte[]](0xFF, 0xFE) + [Text.Encoding]::Unicode.GetBytes($contenu)
+        if (-not (Test-Path $chemin)) { Invoke-ADRemedyNouveauFichierSysvol -Chemin $chemin -Contenu $octets -GpoId ([string]$gpo.Id) -Action 'Écrire les droits de refus d''ouverture de session' -Cible $NomGpo }
+        Add-ADRemedyGpoExtension -GpoId ([string]$gpo.Id) -Extension '[{827D319E-6EAC-11D2-A4EA-00C04F79F83A}{803E14A0-B4FB-11D0-A0D0-00A0C90F574B}]'
+    } else {
+        Write-ADRemedyLog -Cible $NomGpo -Action 'Écrire les droits de refus d''ouverture de session' -Resultat 'Simulé'
+    }
+    foreach ($ou in $OUCibles) { Invoke-ADRemedyGpoLien -NomGpo $NomGpo -Gpo $gpo -Cible $ou }
+    Write-ADRemedyAlerte 'Les administrateurs doivent disposer d''un compte séparé pour administrer postes et serveurs AVANT application.'
+}
+[% else %]
+$Strategie = [= cfg.strategie | ps_str =]
+Write-ADRemedyTitre 'Attributions de droits utilisateur dans les GPO'
+foreach ($m in (Get-ADRemedyGptTmplListe)) {
+    if (-not $m.Sections.Contains('Privilege Rights')) { continue }
+    $lignes = $m.Sections['Privilege Rights']
+    $nouvelles = New-Object System.Collections.ArrayList
+    $modifie = $false
+    foreach ($ligne in $lignes) {
+        $nom = ($ligne -split '=', 2)[0].Trim()
+        if ($Privileges -notcontains $nom) { [void]$nouvelles.Add($ligne); continue }
+        $entrees = @((($ligne -split '=', 2)[1]) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if ($Strategie -eq 'retirer_tous') {
+            Write-ADRemedyConstat ([string]$m.Gpo.DisplayName) "$nom attribué à : $($entrees -join ', ')"
+            $modifie = $true
+            continue
+        }
+        $larges = @($entrees | Where-Object { Test-ADRemedyPrincipalLarge $_ })
+        if ($larges.Count -eq 0) { [void]$nouvelles.Add($ligne); continue }
+        Write-ADRemedyConstat ([string]$m.Gpo.DisplayName) "$nom accordé à : $($larges -join ', ')"
+        $restantes = @($entrees | Where-Object { -not (Test-ADRemedyPrincipalLarge $_) })
+        if ($restantes.Count -gt 0) { [void]$nouvelles.Add("$nom = $($restantes -join ',')") }
+        $modifie = $true
+    }
+    if ($modifie) {
+        $m.Sections['Privilege Rights'] = $nouvelles
+        Invoke-ADRemedyFichierSysvol -Chemin $m.Chemin -NouveauContenu (ConvertTo-ADRemedyOctetsGptTmpl $m.Sections) -GpoId ([string]$m.Gpo.Id) `
+            -Action ("Retirer l'attribution aux groupes « tout le monde » ({0})" -f ($Privileges -join ', ')) -Cible ([string]$m.Gpo.DisplayName)
+    }
+}
+[% endif %]
+[% endblock %]

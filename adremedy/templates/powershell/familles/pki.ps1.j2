@@ -1,0 +1,177 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %][% if cfg.strategie in ['inscription', 'drapeau'] %],
+    [ValidateSet('Corriger', 'Approbation')][string]$Methode = 'Corriger',
+    [string[]]$Modeles = @()[% elif cfg.strategie == 'iis' %],
+    [string[]]$Serveurs = @(),
+    [string[]]$Applications = @('Default Web Site/CertSrv')[% elif cfg.strategie == 'ecriture' %],
+    [string[]]$Modeles = @()[% endif %][% endblock %]
+[% block aide_parametres %][% if cfg.strategie in ['inscription', 'drapeau'] %]
+
+.PARAMETER Methode
+    « Corriger » : corrige le modèle (drapeau ou droits d'inscription). « Approbation » : laisse le
+    modèle inchangé mais impose l'approbation de chaque demande par un gestionnaire de certificats.
+
+.PARAMETER Modeles
+    Noms des modèles à traiter (par défaut : ceux détectés).
+[% elif cfg.strategie == 'iis' %]
+
+.PARAMETER Serveurs
+    Serveurs d'inscription web (par défaut : ceux du rapport et des services d'inscription de l'AD).
+
+.PARAMETER Applications
+    Applications IIS d'inscription (ajoutez les services CES, ex. 'Default Web Site/MonAC_CES_Kerberos').
+[% elif cfg.strategie == 'ecriture' %]
+
+.PARAMETER Modeles
+    Noms des modèles à traiter (par défaut : ceux détectés).
+[% endif %][% endblock %]
+[% block fonctions %]
+function Restore-ADRemedyElementFamille($Element) {
+    $d = $Element.Donnees
+    switch ([string]$Element.Type) {
+        'LiaisonWeb' {
+            Invoke-Command -ComputerName $d.Ordinateur -ErrorAction Stop -ScriptBlock {
+                param($i)
+                Import-Module WebAdministration
+                $morceaux = $i -split ':'
+                New-WebBinding -Name 'Default Web Site' -Protocol http -IPAddress $morceaux[0] -Port $morceaux[1] -HostHeader $morceaux[2]
+            } -ArgumentList $d.Information
+        }
+        'ProtectionEtendue' {
+            Invoke-Command -ComputerName $d.Ordinateur -ErrorAction Stop -ScriptBlock {
+                param($a, $v)
+                Import-Module WebAdministration
+                Set-WebConfigurationProperty -PSPath 'IIS:\' -Location $a -Filter 'system.webServer/security/authentication/windowsAuthentication/extendedProtection' -Name tokenChecking -Value $v
+            } -ArgumentList $d.Application, $d.Valeur
+        }
+        default { throw "Type de sauvegarde inconnu : $($Element.Type)" }
+    }
+}
+[% endblock %]
+[% block corps %]
+$Strategie = [= cfg.strategie | ps_str =]
+$conteneur = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$script:ConfigNC"
+$EnrollGuid = '0e10c968-78fb-11d2-90d4-00c04f79dc55'
+$AutoEnrollGuid = 'a05b8cc2-17bc-4802-a710-e7c15ab866a2'
+
+function Get-ADRemedyModele {
+    $tous = @(Get-ADObject -SearchBase $conteneur -LDAPFilter '(objectClass=pKICertificateTemplate)' `
+        -Properties name, displayName, 'msPKI-Certificate-Name-Flag', 'msPKI-Enrollment-Flag', pKIExtendedKeyUsage @script:ParamServeur)
+    if ((Get-Variable -Name Modeles -ErrorAction SilentlyContinue) -and $Modeles.Count -gt 0) { $tous = @($tous | Where-Object { $Modeles -contains [string]$_.name }) }
+    return $tous
+}
+
+function Test-ADRemedyEkuAuthentification($Modele) {
+    $eku = @($Modele.pKIExtendedKeyUsage | Where-Object { $_ })
+    if ($eku.Count -eq 0) { return $true }   # sans EKU = tout usage
+    return [bool]($eku | Where-Object { $_ -in @('1.3.6.1.5.5.7.3.2', '1.3.6.1.4.1.311.20.2.2', '1.3.6.1.5.2.3.4', '2.5.29.37.0') })
+}
+
+function Invoke-ADRemedyApprobation($Modele) {
+    $flag = [int64]$Modele.'msPKI-Enrollment-Flag'
+    if (($flag -band 2) -ne 0) { return }
+    Invoke-ADRemedyAttribut -DN ([string]$Modele.DistinguishedName) -Remplacer @{ 'msPKI-Enrollment-Flag' = [int]($flag -bor 2) } -Action 'Imposer l''approbation des demandes par un gestionnaire' -Cible ([string]$Modele.name)
+}
+
+switch ($Strategie) {
+    'drapeau' {
+        $Attribut = [= cfg.attribut | default('') | ps_str =]
+        $Bit = [= cfg.bit | default(0) | ps =]
+        Write-ADRemedyTitre 'Modèles de certificats vulnérables'
+        foreach ($m in (Get-ADRemedyModele)) {
+            $valeur = [int64]$m.$Attribut
+            if (($valeur -band $Bit) -eq 0) { continue }
+            if ([= cfg.authentification_seulement | default(false) | ps =] -and -not (Test-ADRemedyEkuAuthentification $m)) { continue }
+            Write-ADRemedyConstat ([string]$m.name) "$Attribut contient le drapeau $Bit"
+            if ($Methode -eq 'Approbation') { Invoke-ADRemedyApprobation $m; continue }
+            Invoke-ADRemedyAttribut -DN ([string]$m.DistinguishedName) -Remplacer @{ $Attribut = [int]($valeur -band (-bnot $Bit)) } -Action [= cfg.libelle | default('') | ps_str =] -Cible ([string]$m.name)
+        }
+    }
+    'inscription' {
+        $EkuVises = [= cfg.eku | default([]) | list | ps =]
+        $SansEku = [= cfg.sans_eku | default(false) | ps =]
+        Write-ADRemedyTitre 'Modèles de certificats inscriptibles par tout le monde'
+        foreach ($m in (Get-ADRemedyModele)) {
+            $eku = @($m.pKIExtendedKeyUsage | Where-Object { $_ })
+            $concerne = ($EkuVises.Count -eq 0) -or [bool]($eku | Where-Object { $EkuVises -contains $_ }) -or ($SansEku -and $eku.Count -eq 0)
+            if (-not $concerne) { continue }
+            $dn = [string]$m.DistinguishedName
+            $sddl = Get-ADRemedySddlAd $dn
+            $aces = @((ConvertFrom-ADRemedySddl $sddl).Ace | Where-Object {
+                -not $_.Herite -and ((Get-ADRemedySidLarge) -contains $_.Sid) -and ($_.Droits -match 'GA' -or ($_.Droits -match 'CR' -and ($_.Objet -in @('', $EnrollGuid, $AutoEnrollGuid))))
+            })
+            if ($aces.Count -eq 0) { continue }
+            Write-ADRemedyConstat ([string]$m.name) ("inscription ouverte à : {0}" -f (($aces | ForEach-Object { $_.Sid }) -join ', '))
+            if ($Methode -eq 'Approbation') { Invoke-ADRemedyApprobation $m; continue }
+            Invoke-ADRemedySddlAd -DN $dn -NouveauSddl (Get-ADRemedySddlSansAce -Sddl $sddl -Ace $aces) -Action 'Retirer le droit d''inscription aux groupes « tout le monde »'
+        }
+        Write-ADRemedyAlerte 'Accordez ensuite le droit « Inscrire » au seul groupe qui a besoin de ce modèle.'
+    }
+    'ecriture' {
+        Write-ADRemedyTitre 'Modèles de certificats modifiables par tout le monde'
+        foreach ($m in (Get-ADRemedyModele)) {
+            $dn = [string]$m.DistinguishedName
+            $sddl = Get-ADRemedySddlAd $dn
+            $aces = @((ConvertFrom-ADRemedySddl $sddl).Ace | Where-Object {
+                -not $_.Herite -and ((Get-ADRemedySidLarge) -contains $_.Sid) -and ($_.Droits -match 'GA|GW|WD|WO|WP')
+            })
+            if ($aces.Count -eq 0) { continue }
+            Write-ADRemedyConstat ([string]$m.name) ("modifiable par : {0}" -f (($aces | ForEach-Object { "$($_.Sid) ($($_.Droits))" }) -join ', '))
+            Invoke-ADRemedySddlAd -DN $dn -NouveauSddl (Get-ADRemedySddlSansAce -Sddl $sddl -Ace $aces) -Action 'Retirer les droits d''écriture des groupes « tout le monde »'
+        }
+    }
+    'iis' {
+        $liste = New-Object System.Collections.Generic.List[string]
+        foreach ($s in $Serveurs) { $liste.Add($s) }
+        foreach ($o in $ObjetsSignales) { if ($o.ContainsKey('Server') -and $o['Server']) { $liste.Add([string]$o['Server']) } }
+        foreach ($ca in @(Get-ADObject -SearchBase "CN=Enrollment Services,CN=Public Key Services,CN=Services,$script:ConfigNC" -LDAPFilter '(objectClass=pKIEnrollmentService)' -Properties dNSHostName @script:ParamServeur)) {
+            if ($ca.dNSHostName) { $liste.Add([string]$ca.dNSHostName) }
+        }
+        foreach ($serveur in @($liste | Select-Object -Unique)) {
+            Write-ADRemedyTitre "Inscription web sur $serveur"
+[% if cfg.verification | default('') == 'http' %]
+            $liaisons = Invoke-ADRemedyDistant -Ordinateur $serveur -Bloc {
+                Import-Module WebAdministration
+                Get-WebBinding -Name 'Default Web Site' -Protocol http | Select-Object protocol, bindingInformation
+            }
+            foreach ($l in @($liaisons | Where-Object { $_ })) {
+                Write-ADRemedyConstat $serveur "liaison HTTP active : $($l.bindingInformation)"
+                $info = [string]$l.bindingInformation
+                $null = Invoke-ADRemedyAction -Cible $serveur -Action "Supprimer la liaison HTTP $info (HTTPS conservé)" -TypeSauvegarde 'LiaisonWeb' -Avant @{ Ordinateur = $serveur; Information = $info } -Bloc {
+                    Invoke-Command -ComputerName $serveur -ErrorAction Stop -ScriptBlock {
+                        param($i)
+                        Import-Module WebAdministration
+                        $morceaux = $i -split ':'
+                        Remove-WebBinding -Name 'Default Web Site' -Protocol http -IPAddress $morceaux[0] -Port $morceaux[1] -HostHeader $morceaux[2]
+                    } -ArgumentList $info
+                }
+            }
+[% else %]
+            foreach ($app in $Applications) {
+                $actuel = Invoke-ADRemedyDistant -Ordinateur $serveur -Bloc {
+                    param($a)
+                    Import-Module WebAdministration
+                    (Get-WebConfigurationProperty -PSPath 'IIS:\' -Location $a -Filter 'system.webServer/security/authentication/windowsAuthentication/extendedProtection' -Name tokenChecking).Value
+                } -Arguments @($app)
+                if ($null -eq $actuel) { continue }
+                Write-ADRemedyConstat $serveur "$app : protection étendue = $actuel"
+                if ([string]$actuel -eq 'Require') { continue }
+                $null = Invoke-ADRemedyAction -Cible "$serveur : $app" -Action 'Exiger la protection étendue (Extended Protection = Require)' -TypeSauvegarde 'ProtectionEtendue' -Avant @{ Ordinateur = $serveur; Application = $app; Valeur = [string]$actuel } -Bloc {
+                    Invoke-Command -ComputerName $serveur -ErrorAction Stop -ScriptBlock {
+                        param($a)
+                        Import-Module WebAdministration
+                        Set-WebConfigurationProperty -PSPath 'IIS:\' -Location $a -Filter 'system.webServer/security/authentication/windowsAuthentication/extendedProtection' -Name tokenChecking -Value 'Require'
+                    } -ArgumentList $app
+                }
+            }
+[% endif %]
+        }
+    }
+    'roca' {
+        Write-ADRemedyTitre 'Certificats vulnérables à ROCA signalés par le rapport'
+        foreach ($o in $ObjetsSignales) { Write-ADRemedyConstat ([string]$o['Subject']) ("source {0}, expire le {1}" -f $o['Source'], $o['Expires']) }
+        if (@($ObjetsSignales).Count -eq 0) { Write-ADRemedyInfo 'Le rapport ne cite aucun certificat : consultez la section PKI du rapport HTML de PingCastle.' }
+    }
+}
+
+[% endblock %]

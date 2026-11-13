@@ -1,0 +1,52 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string[]]$Fichiers = @()[% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER Fichiers
+    Chemins supplémentaires à contrôler (en plus de ceux signalés par le rapport).
+[% endblock %]
+[% block corps %]
+function Test-ADRemedyDroitEcritureFichier([string]$Droits) {
+    if ($Droits -match '^0x([0-9a-fA-F]+)$') {
+        $v = [Convert]::ToInt64($Matches[1], 16)
+        # écriture, ajout, suppression, modification des permissions ou du propriétaire, écriture/contrôle génériques
+        return (($v -band (0x2 -bor 0x4 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x40000000 -bor 0x10000000)) -ne 0)
+    }
+    foreach ($code in @('FA', 'FW', 'GA', 'GW', 'WD', 'WO', 'SD')) { if ($Droits.Contains($code)) { return $true } }
+    return $false
+}
+
+$chemins = New-Object System.Collections.Generic.List[string]
+foreach ($f in $Fichiers) { $chemins.Add($f) }
+foreach ($o in $ObjetsSignales) {
+    foreach ($cle in @('FileName', 'Script')) { if ($o.ContainsKey($cle) -and $o[$cle]) { $chemins.Add([string]$o[$cle]) } }
+}
+[% if cfg.scripts_netlogon | default(false) %]
+# Scripts de connexion du domaine (partage NETLOGON = SYSVOL\scripts)
+$netlogon = Join-Path (Get-ADRemedyCheminSysvol) 'scripts'
+if (Test-Path $netlogon) { foreach ($f in @(Get-ChildItem -Path $netlogon -Recurse -File)) { $chemins.Add($f.FullName) } }
+[% endif %]
+$chemins = @($chemins | Select-Object -Unique)
+
+Write-ADRemedyTitre "Droits d'écriture sur $($chemins.Count) fichier(s)"
+foreach ($chemin in $chemins) {
+    try { $acl = Get-Acl -Path $chemin } catch { Write-ADRemedyInfo "$chemin : inaccessible ($($_.Exception.Message))."; continue }
+    $sddl = [string]$acl.Sddl
+    $nouveau = $sddl
+    foreach ($a in @((ConvertFrom-ADRemedySddl $sddl).Ace)) {
+        if ($a.Herite -or $a.Type -ne 'A') { continue }
+        if ((Get-ADRemedySidLarge) -notcontains $a.Sid) { continue }
+        if (-not (Test-ADRemedyDroitEcritureFichier $a.Droits)) { continue }
+        Write-ADRemedyConstat $chemin "$($a.Sid) peut modifier le fichier ($($a.Droits))"
+        $nouveau = $nouveau.Replace([string]$a.Texte, '')
+    }
+    if ($nouveau -eq $sddl) { continue }
+    $null = Invoke-ADRemedyAction -Cible $chemin -Action 'Retirer les droits d''écriture des groupes « tout le monde »' -TypeSauvegarde 'ACLFichier' -Avant @{ Chemin = $chemin; SDDL = $sddl } -Bloc {
+        $acl2 = Get-Acl -Path $chemin
+        $acl2.SetSecurityDescriptorSddlForm($nouveau)
+        Set-Acl -Path $chemin -AclObject $acl2
+    }
+}
+Write-ADRemedyInfo 'Les droits hérités du dossier parent ne sont pas modifiés ici : corrigez-les sur le dossier si nécessaire.'
+[% endblock %]

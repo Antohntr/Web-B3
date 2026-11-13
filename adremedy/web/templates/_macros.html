@@ -1,0 +1,53 @@
+{% macro badge_gravite(g) -%}
+<span class="badge badge--gravite badge--{{ g }}">{{ LABELS[g] }}</span>
+{%- endmacro %}
+
+{% macro badge_impact(i) -%}
+<span class="badge badge--impact">impact {{ LABELS[i]|lower }}</span>
+{%- endmacro %}
+
+{% macro badge_mode(m) -%}
+<span class="badge badge--mode">{{ {'auto': 'automatique', 'assiste': 'assisté', 'manuel': 'procédure guidée'}[m] }}</span>
+{%- endmacro %}
+
+{% macro badge_effort(e) -%}
+<span class="badge badge--impact">effort {{ LABELS[e]|lower }}</span>
+{%- endmacro %}
+
+{# Barre horizontale de score (SVG : compatible avec la politique CSP sans style en ligne) #}
+{% macro barre(score, libelle) -%}
+{% set niv = niveau_score(score) %}
+<svg class="barre" viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label="{{ libelle }} : {{ score }} sur 100, niveau {{ niv[0]|lower }}">
+  <rect class="barre__fond" x="0" y="0" width="100" height="10"></rect>
+  <rect class="barre__valeur barre__valeur--{{ niv[1] }}" x="0" y="0" width="{{ score }}" height="10"></rect>
+</svg>
+{%- endmacro %}
+
+{% macro score_bloc(score, petit=false) -%}
+{% set niv = niveau_score(score) %}
+<div class="score{% if petit %} score--petit{% endif %} score--{{ niv[1] }}">
+  <span class="score__valeur">{{ score }}</span><span class="score__max">/100</span>
+  <span class="score__niveau">{{ niv[0] }}</span>
+</div>
+{%- endmacro %}
+
+{# Trajectoire du score : un histogramme SVG, valeurs également écrites en clair #}
+{% macro trajectoire(plan, compte) -%}
+<figure class="trajectoire">
+  <svg class="trajectoire__svg" viewBox="0 0 500 140" role="img" aria-labelledby="traj-titre">
+    <title id="traj-titre">Score global attendu : {% for e in plan.trajectoire %}{{ e.libelle }} {{ e.scores.global_score }}{% if not loop.last %}, {% endif %}{% endfor %}</title>
+    <line class="trajectoire__axe" x1="0" y1="120" x2="500" y2="120"></line>
+    {% for e in plan.trajectoire %}
+      {% set s = e.scores.global_score %}{% set x = loop.index0 * 100 + 25 %}{% set h = (s * 100 / 100)|round(0, 'floor')|int %}
+      <rect class="trajectoire__barre trajectoire__barre--{{ niveau_score(s)[1] }}" x="{{ x }}" y="{{ 120 - h }}" width="50" height="{{ h if h > 0 else 1 }}"></rect>
+      <text class="trajectoire__valeur" x="{{ x + 25 }}" y="{{ 112 - h }}" text-anchor="middle">{{ s }}</text>
+    {% endfor %}
+  </svg>
+  <ol class="trajectoire__legende">
+    {% for e in plan.trajectoire %}
+      <li><strong>{{ 'Départ' if loop.first else 'S' ~ loop.index0 }}</strong>{% if not loop.first %}<span class="discret">{{ compte[loop.index0] }} action{{ 's' if compte[loop.index0] > 1 }}</span>{% endif %}</li>
+    {% endfor %}
+  </ol>
+  <figcaption class="discret">Objectif si toutes les actions de chaque semaine sont réalisées, pas une garantie : PingCastle recalculera le score lors du prochain audit. Les projets structurants ne sont pas comptés.</figcaption>
+</figure>
+{%- endmacro %}

@@ -1,0 +1,24 @@
+[% extends 'script.ps1.j2' %]
+[% block corps %]
+$Attribut = [= cfg.attribut | ps_str =]
+$Valeur   = [= cfg.valeur | ps =]
+$NiveauMinimum = [= cfg.niveau_minimum | default('') | ps_str =]
+
+Write-ADRemedyTitre 'Paramètre de sécurité du domaine'
+$dn = [string]$script:Domaine.DistinguishedName
+if ($NiveauMinimum -and ([string]$script:Domaine.DomainMode) -notmatch '2016|2019|2022|2025') {
+    Write-ADRemedyConstat $dn "niveau fonctionnel $($script:Domaine.DomainMode) : Windows Server $NiveauMinimum minimum requis"
+    Write-ADRemedyAlerte 'Montez d''abord le niveau fonctionnel du domaine (règles S-FunctionalLevel*) ; aucune modification faite.'
+} else {
+    $actuel = (Get-ADObject -Identity $dn -Properties $Attribut @script:ParamServeur).$Attribut
+    Write-ADRemedyConstat $Attribut "valeur actuelle : $actuel"
+    if ([string]$actuel -eq [string]$Valeur) {
+        Write-ADRemedyInfo 'Déjà conforme : rien à corriger.'
+    } else {
+        Invoke-ADRemedyAttribut -DN $dn -Remplacer @{ $Attribut = $Valeur } -Action "Définir $Attribut = $Valeur" -Cible ([string]$script:Domaine.DNSRoot)
+    }
+}
+[% if cfg.alerte is defined %]
+Write-ADRemedyAlerte [= cfg.alerte | ps_str =]
+[% endif %]
+[% endblock %]

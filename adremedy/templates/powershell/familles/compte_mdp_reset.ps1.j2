@@ -1,0 +1,51 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string[]]$Exclure = @()[% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER Exclure
+    Comptes (sAMAccountName) à ne pas forcer (compte « bris de glace » sous scellé par exemple).
+[% endblock %]
+[% block corps %]
+$Strategie = [= cfg.strategie | ps_str =]
+Write-ADRemedyTitre 'Recherche des comptes dont le mot de passe doit être changé'
+$cibles = @()
+if ($Strategie -eq 'admins_anciens') {
+    $limite = Get-ADRemedyFileTime ([= cfg.jours | default(1095) | ps =])
+    foreach ($m in (Get-ADRemedyMembrePrivilegie)) {
+        if ($m.objectClass -ne 'user') { continue }
+        $o = Get-ADObject -Identity ([string]$m.DistinguishedName) -Properties pwdLastSet, userAccountControl, sAMAccountName, servicePrincipalName @script:ParamServeur
+        if ((([int64]$o.userAccountControl) -band 2) -ne 0) { continue }
+        if ([int64]$o.pwdLastSet -gt 0 -and [int64]$o.pwdLastSet -le $limite) { $cibles += $o }
+    }
+} else {
+    # Secrets d'administrateurs déjà répliqués sur un contrôleur en lecture seule (RODC).
+    $admins = @{}
+    foreach ($m in (Get-ADRemedyMembrePrivilegie)) { $admins[[string]$m.DistinguishedName] = $true }
+    foreach ($rodc in @(Get-ADObject -LDAPFilter '(&(objectCategory=computer)(userAccountControl:1.2.840.113556.1.4.803:=67108864))' -Properties 'msDS-RevealedList', name @script:ParamServeur)) {
+        foreach ($entree in @($rodc.'msDS-RevealedList')) {
+            if (-not $entree) { continue }
+            $dn = ([string]$entree -split ':')[-1]
+            if ($admins.ContainsKey($dn)) {
+                Write-ADRemedyConstat $dn "secret révélé sur le RODC $($rodc.name)"
+                $cibles += Get-ADObject -Identity $dn -Properties pwdLastSet, userAccountControl, sAMAccountName, servicePrincipalName @script:ParamServeur
+            }
+        }
+    }
+}
+Write-ADRemedyInfo "$($cibles.Count) compte(s) concerné(s)."
+foreach ($c in $cibles) {
+    $nom = [string]$c.sAMAccountName
+    if ($Exclure -contains $nom) { Write-ADRemedyLog -Cible $nom -Action 'Forcer le changement de mot de passe' -Resultat 'Ignoré' -Message 'exclu'; continue }
+    if (@($c.servicePrincipalName).Count -gt 0 -and $null -ne @($c.servicePrincipalName)[0]) {
+        Write-ADRemedyLog -Cible $nom -Action 'Forcer le changement de mot de passe' -Resultat 'Ignoré' -Message 'compte de service : changer le mot de passe manuellement puis mettre à jour le service'
+        continue
+    }
+    $dn = [string]$c.DistinguishedName
+    # pwdLastSet = 0 : changement obligatoire à la prochaine ouverture de session (l'ancienne date ne peut pas être restaurée).
+    $null = Invoke-ADRemedyAction -Cible $nom -Action 'Forcer le changement de mot de passe à la prochaine connexion' -TypeSauvegarde 'Irreversible' `
+        -Avant @{ Description = "Changement de mot de passe imposé à $nom" } -Bloc {
+        Set-ADObject -Identity $dn -Replace @{ pwdLastSet = 0 } @script:ParamServeur
+    }
+}
+[% endblock %]

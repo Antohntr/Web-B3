@@ -1,0 +1,118 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %][% if cfg.strategie == 'sous_reseaux' %],
+    [ValidateRange(8, 32)][int]$LongueurMasque = 24,
+    [string]$Site[% elif cfg.strategie in ['sauvegarde', 'inactif'] %],
+    [int]$JoursMaximum = [= cfg.jours | default(7) | ps =][% endif %][% endblock %]
+[% block aide_parametres %][% if cfg.strategie == 'sous_reseaux' %]
+
+.PARAMETER LongueurMasque
+    Longueur du masque des sous-réseaux créés autour de l'adresse IP de chaque DC (défaut /24).
+    Vérifiez avec l'équipe réseau : un sous-réseau trop large peut englober d'autres sites.
+
+.PARAMETER Site
+    Site AD auquel associer les sous-réseaux créés (par défaut : le site actuel du DC).
+[% elif cfg.strategie in ['sauvegarde', 'inactif'] %]
+
+.PARAMETER JoursMaximum
+    Seuil en jours au-delà duquel une alerte est levée.
+[% endif %][% endblock %]
+[% block corps %]
+$Strategie = [= cfg.strategie | ps_str =]
+$dcs = @(Get-ADRemedyControleurDomaine)
+Write-ADRemedyInfo "$($dcs.Count) contrôleur(s) de domaine dans le domaine."
+
+switch ($Strategie) {
+    'sauvegarde' {
+        Write-ADRemedyTitre 'Date de la dernière sauvegarde reconnue par l''AD (attribut dSASignature)'
+        $partitions = @([string]$script:Domaine.DistinguishedName, $script:ConfigNC, $script:SchemaNC)
+        $inventaire = @()
+        foreach ($p in $partitions) {
+            $meta = $null
+            try { $meta = Get-ADReplicationAttributeMetadata -Object $p -Server ([string]$dcs[0].HostName) -Properties dSASignature -ErrorAction Stop | Select-Object -First 1 } catch { Write-ADRemedyAlerte "$p : métadonnées illisibles ($($_.Exception.Message))"; continue }
+            $date = $(if ($meta) { [datetime]$meta.LastOriginatingChangeTime } else { $null })
+            $age = $(if ($date) { [int]((Get-Date) - $date).TotalDays } else { $null })
+            if ($null -eq $age -or $age -gt $JoursMaximum) { Write-ADRemedyConstat $p $(if ($null -eq $age) { 'jamais sauvegardée' } else { "dernière sauvegarde il y a $age jour(s)" }) }
+            else { Write-ADRemedyInfo "$p : sauvegardée il y a $age jour(s)." }
+            $inventaire += [pscustomobject]@{ Partition = $p; DerniereSauvegarde = $date; AgeJours = $age }
+        }
+        Export-ADRemedyInventaire -Objets $inventaire -Nom 'sauvegardes'
+        Write-ADRemedyInfo 'Sauvegarde ponctuelle d''un DC (rôle Windows Server Backup requis) : wbadmin start systemstatebackup -backupTarget:E: -quiet'
+        Write-ADRemedyInfo 'Planifiez-la chaque jour (tâche planifiée ou solution de sauvegarde compatible AD) et conservez une copie hors ligne.'
+    }
+    'ntfrs' {
+        Write-ADRemedyTitre 'Mode de réplication du SYSVOL'
+        $global = $null
+        try { $global = Get-ADObject -Identity "CN=DFSR-GlobalSettings,CN=System,$($script:Domaine.DistinguishedName)" -Properties 'msDFSR-Flags' @script:ParamServeur } catch { $global = $null }
+        $etat = $(if ($global) { [int]$global.'msDFSR-Flags' } else { -1 })
+        $libelle = switch ($etat) { 48 { 'Eliminated (DFSR)' } 32 { 'Redirected' } 16 { 'Prepared' } 0 { 'Start (FRS)' } default { 'Start (FRS, migration jamais lancée)' } }
+        if ($etat -ne 48) { Write-ADRemedyConstat 'SYSVOL' "état de migration DFSR : $libelle" } else { Write-ADRemedyInfo 'SYSVOL répliqué par DFSR.' }
+        Write-ADRemedyInfo 'Migration : dfsrmig /setglobalstate 1 (Prepared), 2 (Redirected) puis 3 (Eliminated) ; contrôlez chaque étape avec dfsrmig /getmigrationstate.'
+    }
+    'nombre' {
+        Write-ADRemedyTitre 'Redondance des contrôleurs de domaine'
+        foreach ($dc in $dcs) { Write-ADRemedyInfo "$($dc.HostName) · site $($dc.Site) · $($dc.OperatingSystem)" }
+        if ($dcs.Count -lt 2) { Write-ADRemedyConstat ([string]$script:Domaine.DNSRoot) "un seul contrôleur de domaine" }
+    }
+    'inactif' {
+        Write-ADRemedyTitre 'Contrôleurs de domaine inactifs'
+        foreach ($c in @(Get-ADObject -LDAPFilter '(&(objectCategory=computer)(|(userAccountControl:1.2.840.113556.1.4.803:=8192)(userAccountControl:1.2.840.113556.1.4.803:=67108864)))' -Properties name, lastLogonTimestamp, pwdLastSet @script:ParamServeur)) {
+            $age = Get-ADRemedyAgeJour $c.lastLogonTimestamp
+            $ageMdp = Get-ADRemedyAgeJour $c.pwdLastSet
+            if (($null -ne $age -and $age -gt $JoursMaximum) -or ($null -ne $ageMdp -and $ageMdp -gt $JoursMaximum)) {
+                Write-ADRemedyConstat ([string]$c.name) "dernière connexion il y a $age jour(s), mot de passe changé il y a $ageMdp jour(s)"
+            }
+        }
+        Write-ADRemedyInfo 'Si le DC n''existe plus : nettoyage des métadonnées (Sites et services AD > supprimer l''objet NTDS Settings, ou ntdsutil « metadata cleanup »).'
+    }
+    'mises_a_jour' {
+        $Correctifs = [= cfg.correctifs | default([]) | list | ps =]
+        Write-ADRemedyTitre 'État des mises à jour des contrôleurs de domaine'
+        $inventaire = @()
+        foreach ($dc in $dcs) {
+            $hote = [string]$dc.HostName
+            $info = Invoke-ADRemedyDistant -Ordinateur $hote -Bloc {
+                $hf = @(Get-HotFix | Sort-Object InstalledOn -Descending)
+                $os = Get-CimInstance -ClassName Win32_OperatingSystem
+                $smb = $null
+                try { $smb = (Get-SmbServerConfiguration).EnableSMB1Protocol } catch { $smb = $null }
+                [pscustomobject]@{ Dernier = $(if ($hf.Count) { $hf[0].InstalledOn } else { $null }); Correctifs = @($hf | ForEach-Object { $_.HotFixID }); Demarrage = $os.LastBootUpTime; Systeme = $os.Caption; Smb1 = $smb }
+            }
+            if ($null -eq $info) { continue }
+            $age = $(if ($info.Dernier) { [int]((Get-Date) - [datetime]$info.Dernier).TotalDays } else { $null })
+            if ($null -eq $age -or $age -gt 45) { Write-ADRemedyConstat $hote "dernière mise à jour installée il y a $age jour(s)" }
+            if ($Correctifs.Count -gt 0 -and -not ($info.Correctifs | Where-Object { $Correctifs -contains $_ })) { Write-ADRemedyConstat $hote ("aucun des correctifs attendus ({0}) — une mise à jour cumulative plus récente peut les inclure" -f ($Correctifs -join ', ')) }
+            if ([= cfg.smb1 | default(false) | ps =] -and $info.Smb1) { Write-ADRemedyConstat $hote 'SMBv1 activé (voir la règle S-SMB-v1)' }
+            $inventaire += [pscustomobject]@{ ControleurDomaine = $hote; Systeme = $info.Systeme; DerniereMiseAJour = $info.Dernier; AgeJours = $age; DernierDemarrage = $info.Demarrage; Smb1 = $info.Smb1 }
+        }
+        Export-ADRemedyInventaire -Objets $inventaire -Nom 'mises_a_jour'
+        Write-ADRemedyAlerte 'Mettez à jour les DC un par un (redémarrage), en vérifiant la réplication entre chaque (repadmin /replsummary).'
+    }
+    'sous_reseaux' {
+        Write-ADRemedyTitre 'Sous-réseaux déclarés pour les adresses des contrôleurs de domaine'
+        function ConvertTo-ADRemedyEntierIp([string]$Ip) { $o = $Ip.Split('.'); return ([uint32]$o[0] -shl 24) + ([uint32]$o[1] -shl 16) + ([uint32]$o[2] -shl 8) + [uint32]$o[3] }
+        function ConvertFrom-ADRemedyEntierIp([uint32]$N) { return '{0}.{1}.{2}.{3}' -f (($N -shr 24) -band 255), (($N -shr 16) -band 255), (($N -shr 8) -band 255), ($N -band 255) }
+        $sousReseaux = @(Get-ADReplicationSubnet -Filter * @script:ParamServeur | Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+/\d+$' })
+        foreach ($dc in $dcs) {
+            $ip = [string]$dc.IPv4Address
+            if (-not $ip) { continue }
+            $n = ConvertTo-ADRemedyEntierIp $ip
+            $couvert = $false
+            foreach ($s in $sousReseaux) {
+                $morceaux = ([string]$s.Name).Split('/')
+                $masque = $(if ([int]$morceaux[1] -eq 0) { [uint32]0 } else { [uint32]([uint64]4294967295 -shl (32 - [int]$morceaux[1]) -band [uint64]4294967295) })
+                if (((ConvertTo-ADRemedyEntierIp $morceaux[0]) -band $masque) -eq ($n -band $masque)) { $couvert = $true; break }
+            }
+            if ($couvert) { Write-ADRemedyInfo "$($dc.HostName) ($ip) : sous-réseau déclaré."; continue }
+            $masqueNouveau = [uint32]([uint64]4294967295 -shl (32 - $LongueurMasque) -band [uint64]4294967295)
+            $nom = '{0}/{1}' -f (ConvertFrom-ADRemedyEntierIp ($n -band $masqueNouveau)), $LongueurMasque
+            $siteCible = $(if ($Site) { $Site } else { [string]$dc.Site })
+            Write-ADRemedyConstat ([string]$dc.HostName) "adresse $ip hors des sous-réseaux déclarés"
+            $dn = "CN=$nom,CN=Subnets,CN=Sites,$script:ConfigNC"
+            $null = Invoke-ADRemedyAction -Cible $nom -Action "Créer le sous-réseau $nom (site $siteCible)" -TypeSauvegarde 'ObjetCree' -Avant @{ DN = $dn } -Bloc {
+                New-ADReplicationSubnet -Name $nom -Site $siteCible -ErrorAction Stop @script:ParamServeur
+            }
+            $sousReseaux += [pscustomobject]@{ Name = $nom }
+        }
+    }
+}
+[% endblock %]

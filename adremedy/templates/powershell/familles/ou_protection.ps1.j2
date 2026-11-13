@@ -1,0 +1,12 @@
+[% extends 'script.ps1.j2' %]
+[% block corps %]
+Write-ADRemedyTitre 'Unités d''organisation non protégées contre la suppression'
+$ous = @(Get-ADOrganizationalUnit -Filter * -Properties ProtectedFromAccidentalDeletion @script:ParamServeur | Where-Object { -not $_.ProtectedFromAccidentalDeletion })
+Write-ADRemedyInfo "$($ous.Count) OU non protégée(s)."
+foreach ($ou in $ous) {
+    $dn = [string]$ou.DistinguishedName
+    $null = Invoke-ADRemedyAction -Cible $dn -Action 'Protéger contre la suppression accidentelle' -TypeSauvegarde 'ProtectionSuppression' -Avant @{ DN = $dn; Valeur = $false } -Bloc {
+        Set-ADObject -Identity $dn -ProtectedFromAccidentalDeletion $true @script:ParamServeur
+    }
+}
+[% endblock %]

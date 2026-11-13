@@ -1,0 +1,138 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    [= fiche.titre | ps_comment =] — règle PingCastle [= risk_id | ps_comment =]
+
+.DESCRIPTION
+    POURQUOI C'EST DANGEREUX
+[= fiche.danger | ps_comment_bloc(4) =]
+
+    Gravité : [= libelles.gravite =] · Impact production : [= libelles.impact =] · Effort : [= libelles.effort =]
+    Mode : [= libelles.mode =][% if irreversible %] · CONTIENT DES ACTIONS IRRÉVERSIBLES[% endif %]
+[% if semaine %]
+    Planification : [= semaine | ps_comment =]
+[= justification | ps_comment_bloc(4) =]
+[% endif %]
+[% if constat %]
+    CONSTAT PINGCASTLE
+[= constat | ps_comment_bloc(4) =]
+[% endif %]
+[% if lignes_signalees %]
+    OBJETS SIGNALÉS PAR LE RAPPORT ([= lignes_signalees | length =])
+[% for l in lignes_signalees[:30] %]
+      - [= l | ps_comment =]
+[% endfor %]
+[% if lignes_signalees | length > 30 %]
+      … et [= (lignes_signalees | length) - 30 =] autre(s)
+[% endif %]
+[% endif %]
+
+    ÉTAPES DE REMÉDIATION
+[% for a in fiche.actions %]
+      [= loop.index =]. [= a | ps_comment =]
+[% endfor %]
+[% if fiche.precautions %]
+
+    PRÉCAUTIONS
+[% for p in fiche.precautions %]
+      - [= p | ps_comment =]
+[% endfor %]
+[% endif %]
+
+    VÉRIFICATION
+[= fiche.verification | ps_comment_bloc(6) =]
+
+    Ce script : [= description_famille | ps_comment =]
+    Prérequis : [= prerequis_texte | ps_comment =]
+
+    Généré par ADRemedy [= version =] le [= date_generation =][% if source %] depuis le rapport [= source | ps_comment =][% endif %][% if domaine %] (domaine [= domaine | ps_comment =])[% endif %].
+
+.PARAMETER Executer
+    Applique réellement les modifications. Sans ce paramètre, le script SIMULE seulement.
+
+.PARAMETER Restaurer
+    Fichier *_sauvegarde.json produit par une exécution précédente : annule les modifications
+    (à combiner avec -Executer ; sans -Executer, la restauration est simulée).
+
+.PARAMETER Force
+    Ne demande pas la confirmation « OUI » des corrections assistées (exécution automatisée).
+
+.PARAMETER Serveur
+    Contrôleur de domaine à interroger (par défaut : découverte automatique).
+
+.PARAMETER DossierJournaux
+    Dossier des journaux et des sauvegardes. Par défaut : C:\Logs_Remediation_AD
+
+.PARAMETER CheminSysvol
+    Chemin du partage SYSVOL du domaine (par défaut : \\<domaine>\SYSVOL\<domaine>).
+[% block aide_parametres %][% endblock %]
+
+.EXAMPLE
+    .\[= nom_fichier =]
+    Simulation : affiche ce qui serait corrigé, sans rien modifier.
+
+.EXAMPLE
+    .\[= nom_fichier =] -Executer
+    Applique la correction (journal et sauvegarde dans C:\Logs_Remediation_AD\[= dossier_regle =]).
+
+.EXAMPLE
+    .\[= nom_fichier =] -Restaurer "C:\Logs_Remediation_AD\[= dossier_regle =]\AAAAMMJJ_HHMMSS_sauvegarde.json" -Executer
+    Retour arrière : remet les objets dans leur état d'origine.
+#>
+[CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
+param(
+    [switch]$Executer,
+    [string]$Restaurer,
+    [switch]$Force,
+    [string]$Serveur,
+    [string]$DossierJournaux = 'C:\Logs_Remediation_AD',
+    [string]$CheminSysvol[% block parametres %][% endblock %]
+)
+
+# --- Fiche de la règle (générée par ADRemedy, ne pas modifier) -----------------
+$RegleId            = [= risk_id | ps_str =]
+$RegleFichier       = [= dossier_regle | ps_str =]
+$RegleFichierScript = [= nom_fichier | ps_str =]
+$RegleTitre         = [= fiche.titre | ps_str =]
+$RegleGravite       = [= libelles.gravite | ps_str =]
+$RegleImpact        = [= libelles.impact | ps_str =]
+$RegleMode          = [= fiche.mode | ps_str =]
+$RegleModeLibelle   = [= libelles.mode | ps_str =]
+$RegleIrreversible  = [= irreversible | ps =]
+$ReglePrecautions   = [= fiche.precautions | list | ps =]
+$RegleEtapes        = [= fiche.actions | list | ps =]
+$RegleVerification  = [= fiche.verification | ps_str =]
+$ModulesRequis      = [= modules | ps =]
+
+# Objets signalés par le rapport PingCastle (données du rapport, échappées).
+# Le script réinterroge l'annuaire : ces valeurs servent de point de comparaison.
+$LignesSignalees    = [= lignes_signalees | ps =]
+$ObjetsSignales     = [= objets_signales | ps =]
+
+[= commun =]
+[% block fonctions %][% endblock %]
+
+Initialize-ADRemedy
+Write-Host ("Rapport PingCastle : {0} objet(s) signalé(s) · fiche : {1} étape(s) de remédiation" -f @($ObjetsSignales).Count, @($RegleEtapes).Count) -ForegroundColor Gray
+foreach ($ligne in @($LignesSignalees | Select-Object -First 5)) { Write-ADRemedyInfo "Signalé : $ligne" }
+if ($Restaurer) {
+    Confirm-ADRemedyExecution
+    Invoke-ADRemedyRestauration -Chemin $Restaurer
+    Complete-ADRemedy
+    return
+}
+Confirm-ADRemedyExecution
+
+# =============================================================================
+#  CORRECTION — famille « [= famille =] »
+# =============================================================================
+[% block corps %][% endblock %]
+[% if fiche.mode == 'manuel' %]
+
+Write-ADRemedyTitre 'Procédure à suivre (correction manuelle)'
+Write-ADRemedyInfo 'Cette règle ne se corrige pas automatiquement : le script fournit le diagnostic ci-dessus.'
+$numero = 0
+foreach ($etape in $RegleEtapes) { $numero++; Write-Host "  $numero. $etape" }
+[% endif %]
+
+Complete-ADRemedy

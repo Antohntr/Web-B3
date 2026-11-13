@@ -1,0 +1,62 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string[]]$OUCibles = @(),
+    [string]$NomGpo = [= ('ADRemedy - ' ~ risk_id) | ps_str =],
+    [int]$LongueurMotDePasse = 20,
+    [int]$AgeMaximumJours = 30[% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER OUCibles
+    DN des OU contenant les ordinateurs à gérer par LAPS (par défaut : les OU qui contiennent
+    des postes ou serveurs, hors contrôleurs de domaine).
+
+.PARAMETER NomGpo
+    Nom de la GPO Windows LAPS créée et liée aux OU cibles.
+
+.PARAMETER LongueurMotDePasse
+    Longueur des mots de passe administrateur local (défaut 20).
+
+.PARAMETER AgeMaximumJours
+    Durée de vie des mots de passe (défaut 30 jours).
+[% endblock %]
+[% block corps %]
+Write-ADRemedyTitre '1. Schéma Active Directory'
+$attributLaps = @(Get-ADObject -SearchBase $script:SchemaNC -LDAPFilter '(lDAPDisplayName=msLAPS-Password)' @script:ParamServeur)
+if ($attributLaps.Count -gt 0) { Write-ADRemedyInfo 'Schéma Windows LAPS présent.' }
+else {
+    Write-ADRemedyConstat 'Schéma' 'attributs Windows LAPS absents'
+    Write-ADRemedyAlerte 'L''extension du schéma est définitive et exige le groupe Administrateurs du schéma.'
+    $null = Invoke-ADRemedyAction -Cible 'Schéma' -Action 'Étendre le schéma pour Windows LAPS (Update-LapsADSchema)' -TypeSauvegarde 'Irreversible' `
+        -Avant @{ Description = 'Une extension du schéma Active Directory ne peut pas être annulée.' } -Bloc {
+        Update-LapsADSchema -Confirm:$false -ErrorAction Stop
+    }
+}
+$legacy = @(Get-ADObject -SearchBase $script:SchemaNC -LDAPFilter '(lDAPDisplayName=ms-Mcs-AdmPwd)' @script:ParamServeur)
+if ($legacy.Count -gt 0) { Write-ADRemedyInfo 'LAPS « historique » (ms-Mcs-AdmPwd) détecté : migrez progressivement vers Windows LAPS.' }
+
+Write-ADRemedyTitre '2. Permissions des ordinateurs sur leur mot de passe'
+if ($OUCibles.Count -eq 0) {
+    $dcs = [string]$script:Domaine.DomainControllersContainer
+    $OUCibles = @(Get-ADObject -LDAPFilter '(&(objectCategory=computer)(!(|(userAccountControl:1.2.840.113556.1.4.803:=8192)(userAccountControl:1.2.840.113556.1.4.803:=67108864))))' @script:ParamServeur |
+        ForEach-Object { ([string]$_.DistinguishedName) -replace '^CN=[^,]+,', '' } | Where-Object { $_ -ne $dcs } | Sort-Object -Unique)
+}
+Write-ADRemedyInfo ("OU cibles : {0}" -f ($OUCibles -join ' | '))
+foreach ($ou in $OUCibles) {
+    $sddl = Get-ADRemedySddlAd $ou
+    # Droit d'écriture de SELF sur msLAPS-Password (GUID de l'attribut variable : on teste le nom via l'ACE SELF + WP hérité).
+    if ($sddl -match '\(OA;CI(IO)?;[^;]*WP[^;]*;[^;]+;bf967a86-0de6-11d0-a285-00aa003049e2;PS\)') { Write-ADRemedyInfo "$ou : permission déjà déléguée."; continue }
+    $null = Invoke-ADRemedyAction -Cible $ou -Action 'Autoriser les ordinateurs à écrire leur mot de passe LAPS (Set-LapsADComputerSelfPermission)' -TypeSauvegarde 'ACL' -Avant @{ DN = $ou; SDDL = $sddl } -Bloc {
+        Set-LapsADComputerSelfPermission -Identity $ou -ErrorAction Stop | Out-Null
+    }
+}
+
+Write-ADRemedyTitre '3. GPO Windows LAPS'
+$cle = 'HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\LAPS'
+$gpo = Get-ADRemedyGpo -Nom $NomGpo
+Invoke-ADRemedyGpoRegistre -NomGpo $NomGpo -Gpo $gpo -Cle $cle -Nom 'BackupDirectory' -Type 'DWord' -Valeur 2          # sauvegarde dans l'AD
+Invoke-ADRemedyGpoRegistre -NomGpo $NomGpo -Gpo $gpo -Cle $cle -Nom 'PasswordComplexity' -Type 'DWord' -Valeur 4       # majuscules, minuscules, chiffres, symboles
+Invoke-ADRemedyGpoRegistre -NomGpo $NomGpo -Gpo $gpo -Cle $cle -Nom 'PasswordLength' -Type 'DWord' -Valeur $LongueurMotDePasse
+Invoke-ADRemedyGpoRegistre -NomGpo $NomGpo -Gpo $gpo -Cle $cle -Nom 'PasswordAgeDays' -Type 'DWord' -Valeur $AgeMaximumJours
+foreach ($ou in $OUCibles) { Invoke-ADRemedyGpoLien -NomGpo $NomGpo -Gpo $gpo -Cible $ou }
+Write-ADRemedyAlerte 'Vérifiez ensuite sur un poste : Invoke-LapsPolicyProcessing puis Get-LapsADPassword -Identity <poste>. Restreignez la lecture des mots de passe (Set-LapsADReadPasswordPermission).'
+[% endblock %]

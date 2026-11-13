@@ -1,0 +1,105 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string[]]$Exclure = @(),
+    [int]$JoursMaximum = [= cfg.jours_maximum | default(40) | ps =][% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER Exclure
+    Noms de comptes (sAMAccountName) à ne pas modifier.
+
+.PARAMETER JoursMaximum
+    Ancienneté maximale (en jours) d'un secret de compte carte à puce avant régénération.
+[% endblock %]
+[% block corps %]
+$Strategie = [= cfg.strategie | ps_str =]
+$Libelle   = [= cfg.libelle | ps_str =]
+$Filtre    = [= cfg.filtre | default('') | ps_str =]
+$Attributs = [= cfg.attributs | default([]) | list | ps =]
+
+Write-ADRemedyTitre 'Recherche des objets concernés'
+switch ($Strategie) {
+    'admincount_orphelin' {
+        # Comptes et groupes marqués adminCount=1 qui ne sont plus membres d'aucun groupe privilégié.
+        $proteges = @{}
+        foreach ($m in (Get-ADRemedyMembrePrivilegie)) { $proteges[[string]$m.DistinguishedName] = $true }
+        foreach ($sid in (Get-ADRemedySidPrivilegie)) {
+            try { $g = Get-ADGroup -Identity $sid @script:ParamServeur; $proteges[[string]$g.DistinguishedName] = $true } catch { Write-Verbose "Groupe absent : $sid" }
+        }
+        $objets = @(Get-ADObject -LDAPFilter '(&(adminCount=1)(|(objectCategory=person)(objectCategory=group)))' -Properties adminCount, sAMAccountName, objectSid @script:ParamServeur)
+        $objets = @($objets | Where-Object {
+            -not $proteges.ContainsKey([string]$_.DistinguishedName) -and (Get-ADRemedyRid (Get-ADRemedySidTexte $_.objectSid)) -notin @('500', '502')
+        })
+        Write-ADRemedyInfo "$($objets.Count) objet(s) marqué(s) adminCount=1 sans appartenir à un groupe privilégié."
+        foreach ($o in $objets) {
+            $nom = [string]$o.sAMAccountName
+            if ($Exclure -contains $nom) { Write-ADRemedyLog -Cible $nom -Action $Libelle -Resultat 'Ignoré' -Message 'exclu'; continue }
+            Write-ADRemedyConstat $nom 'adminCount=1 sans appartenance privilégiée : vérifier l''historique du compte (ancien admin oublié ou compte suspect).'
+            Invoke-ADRemedyAttribut -DN ([string]$o.DistinguishedName) -Effacer @('adminCount') -Action 'Effacer adminCount' -Cible $nom
+            # Réactive l'héritage des permissions, bloqué par le mécanisme AdminSDHolder.
+            $sddl = Get-ADRemedySddlAd ([string]$o.DistinguishedName)
+            if ($sddl -match 'D:P') {
+                Invoke-ADRemedySddlAd -DN ([string]$o.DistinguishedName) -NouveauSddl ($sddl -replace 'D:P', 'D:') -Action 'Réactiver l''héritage des permissions'
+            }
+        }
+    }
+    'carte_puce_regenerer' {
+        # Comptes « carte à puce obligatoire » dont le secret caché n'a pas changé depuis longtemps.
+        $limite = Get-ADRemedyFileTime $JoursMaximum
+        $objets = @(Get-ADObject -LDAPFilter "(&(objectCategory=person)(userAccountControl:1.2.840.113556.1.4.803:=262144)(pwdLastSet<=$limite))" -Properties userAccountControl, sAMAccountName, pwdLastSet @script:ParamServeur)
+        Write-ADRemedyInfo "$($objets.Count) compte(s) carte à puce avec un secret de plus de $JoursMaximum jours."
+        foreach ($o in $objets) {
+            $nom = [string]$o.sAMAccountName
+            if ($Exclure -contains $nom) { Write-ADRemedyLog -Cible $nom -Action $Libelle -Resultat 'Ignoré' -Message 'exclu'; continue }
+            $uac = [int64]$o.userAccountControl
+            $dn = [string]$o.DistinguishedName
+            # Décocher puis recocher « carte à puce obligatoire » régénère un secret aléatoire.
+            $null = Invoke-ADRemedyAction -Cible $nom -Action $Libelle -TypeSauvegarde 'Irreversible' -Avant @{ Description = "Secret régénéré pour $nom (sans conséquence : la carte à puce reste requise)" } -Bloc {
+                Set-ADObject -Identity $dn -Replace @{ userAccountControl = [int]($uac -band (-bnot 262144)) } @script:ParamServeur
+                Set-ADObject -Identity $dn -Replace @{ userAccountControl = [int]($uac -bor 262144) } @script:ParamServeur
+            }
+        }
+    }
+    'effacer' {
+        $objets = @(Get-ADObject -LDAPFilter $Filtre -Properties ($Attributs + @('sAMAccountName')) @script:ParamServeur)
+        if ([= cfg.admins_seulement | default(false) | ps =]) {
+            $admins = @{}
+            foreach ($m in (Get-ADRemedyMembrePrivilegie)) { $admins[[string]$m.DistinguishedName] = $true }
+            $objets = @($objets | Where-Object { $admins.ContainsKey([string]$_.DistinguishedName) })
+        }
+        Write-ADRemedyInfo "$($objets.Count) objet(s) concerné(s)."
+        foreach ($o in $objets) {
+            $nom = [string]$o.sAMAccountName
+            if ($Exclure -contains $nom) { Write-ADRemedyLog -Cible $nom -Action $Libelle -Resultat 'Ignoré' -Message 'exclu'; continue }
+            if ([= cfg.secrets | default(false) | ps =]) {
+                # Les valeurs effacées sont des secrets : on ne les recopie JAMAIS dans la sauvegarde.
+                $dn = [string]$o.DistinguishedName
+                $null = Invoke-ADRemedyAction -Cible $nom -Action $Libelle -TypeSauvegarde 'Irreversible' -Avant @{ Description = "Attributs secrets effacés sur $nom (non sauvegardés volontairement)" } -Bloc {
+                    Set-ADObject -Identity $dn -Clear $Attributs @script:ParamServeur
+                }
+            } else {
+                Invoke-ADRemedyAttribut -DN ([string]$o.DistinguishedName) -Effacer $Attributs -Action $Libelle -Cible $nom
+            }
+        }
+    }
+    'groupe_principal' {
+        # Groupe principal anormal : on le remet à sa valeur par défaut (après ajout de l'appartenance requise).
+        $objets = @(Get-ADObject -LDAPFilter $Filtre -Properties primaryGroupID, userAccountControl, sAMAccountName @script:ParamServeur)
+        Write-ADRemedyInfo "$($objets.Count) objet(s) avec un groupe principal inhabituel."
+        foreach ($o in $objets) {
+            $nom = [string]$o.sAMAccountName
+            if ($Exclure -contains $nom) { Write-ADRemedyLog -Cible $nom -Action $Libelle -Resultat 'Ignoré' -Message 'exclu'; continue }
+            $uac = [int64]$o.userAccountControl
+            $cible = [= cfg.groupe_defaut | default(513) | ps =]
+            if (($uac -band 8192) -ne 0) { $cible = 516 }
+            if (($uac -band 67108864) -ne 0) { $cible = 521 }
+            if ([int]$o.primaryGroupID -eq $cible) { continue }
+            Write-ADRemedyConstat $nom "groupe principal $($o.primaryGroupID) (RID) : appartenance cachée à vérifier, possible persistance d'attaquant"
+            $groupe = Get-ADGroup -Identity "$script:DomaineSid-$cible" -Properties member @script:ParamServeur
+            if (@($groupe.member) -notcontains [string]$o.DistinguishedName) {
+                Invoke-ADRemedyMembre -Groupe ([string]$groupe.DistinguishedName) -Membre ([string]$o.DistinguishedName) -Operation 'Ajoute' -Libelle ([string]$groupe.Name)
+            }
+            Invoke-ADRemedyAttribut -DN ([string]$o.DistinguishedName) -Remplacer @{ primaryGroupID = $cible } -Action "$Libelle ($cible)" -Cible $nom
+        }
+    }
+}
+[% endblock %]

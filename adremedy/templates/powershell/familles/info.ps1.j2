@@ -1,0 +1,125 @@
+[% extends 'script.ps1.j2' %]
+[% block corps %]
+# Diagnostic en lecture seule : aucune modification n'est faite par ce script.
+$Diagnostic = [= cfg.diagnostic | ps_str =]
+$inventaire = @()
+$dnDomaine = [string]$script:Domaine.DistinguishedName
+
+switch ($Diagnostic) {
+    'session_nulle' {
+        Write-ADRemedyTitre 'Causes possibles des sessions nulles'
+        $prewin = Get-ADObject -Identity "CN=Pre-Windows 2000 Compatible Access,CN=Builtin,$dnDomaine" -Properties member @script:ParamServeur
+        foreach ($m in @($prewin.member | Where-Object { [string]$_ -match '^CN=(S-1-5-7|S-1-1-0),' })) { Write-ADRemedyConstat 'Pre-Windows 2000 Compatible Access' "membre anonyme/tout le monde : $m (règle A-PreWin2000Anonymous)" }
+        $dsh = [string](Get-ADObject -Identity "CN=Directory Service,CN=Windows NT,CN=Services,$script:ConfigNC" -Properties dSHeuristics @script:ParamServeur).dSHeuristics
+        if ($dsh.Length -ge 7 -and $dsh[6] -eq '2') { Write-ADRemedyConstat 'dSHeuristics' '7e caractère = 2 : LDAP anonyme autorisé (règle A-DsHeuristicsAnonymous)' }
+        Read-ADRemedyRegistreDc -Valeurs @(
+            @{ Cle = 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa'; Nom = 'RestrictAnonymous'; Valeur = 1 },
+            @{ Cle = 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa'; Nom = 'RestrictAnonymousSAM'; Valeur = 1 },
+            @{ Cle = 'HKLM\SYSTEM\CurrentControlSet\Services\LanManServer\Parameters'; Nom = 'NullSessionPipes'; Valeur = '(vide)' })
+    }
+    'protected_users' {
+        Write-ADRemedyTitre 'Groupe Protected Users'
+        $groupe = $null
+        try { $groupe = Get-ADGroup -Identity "$script:DomaineSid-525" @script:ParamServeur } catch { $groupe = $null }
+        if ($groupe) { Write-ADRemedyInfo "Le groupe existe : $($groupe.DistinguishedName)" } else { Write-ADRemedyConstat ([string]$script:Domaine.DNSRoot) 'groupe Protected Users absent' }
+        Write-ADRemedyInfo "Contrôleur PDC actuel : $($script:Domaine.PDCEmulator)"
+        foreach ($dc in (Get-ADRemedyControleurDomaine)) { Write-ADRemedyInfo "$($dc.HostName) : $($dc.OperatingSystem)" }
+    }
+    'display_specifier' {
+        Write-ADRemedyTitre 'Scripts référencés par les Display Specifiers'
+        $sysvol = '\\' + [string]$script:Domaine.DNSRoot + '\'
+        foreach ($o in @(Get-ADObject -SearchBase "CN=DisplaySpecifiers,$script:ConfigNC" -LDAPFilter '(|(adminContextMenu=*)(shellContextMenu=*)(adminPropertyPages=*)(shellPropertyPages=*))' -Properties adminContextMenu, shellContextMenu, adminPropertyPages, shellPropertyPages @script:ParamServeur)) {
+            foreach ($a in @('adminContextMenu', 'shellContextMenu', 'adminPropertyPages', 'shellPropertyPages')) {
+                foreach ($v in @($o.$a | Where-Object { [string]$_ -match '\\\\' })) {
+                    if ([string]$v -like "*$sysvol*") { continue }
+                    Write-ADRemedyConstat ([string]$o.DistinguishedName) "$a : $v"
+                    $inventaire += [pscustomobject]@{ Objet = $o.DistinguishedName; Attribut = $a; Valeur = $v }
+                }
+            }
+        }
+    }
+    'schema_inscription' {
+        Write-ADRemedyTitre 'Classes du schéma pouvant être créées sous un utilisateur ou un ordinateur'
+        foreach ($c in @(Get-ADObject -SearchBase $script:SchemaNC -LDAPFilter '(&(objectClass=classSchema)(|(possSuperiors=computer)(possSuperiors=user)))' -Properties lDAPDisplayName, possSuperiors @script:ParamServeur)) {
+            Write-ADRemedyConstat ([string]$c.lDAPDisplayName) ("possSuperiors : {0}" -f (@($c.possSuperiors) -join ', '))
+            $inventaire += [pscustomobject]@{ Classe = $c.lDAPDisplayName; PossSuperiors = (@($c.possSuperiors) -join ',') ; DN = $c.DistinguishedName }
+        }
+        Write-ADRemedyInfo 'Correction (Administrateurs du schéma) : Set-ADObject <DN de la classe> -Remove @{ possSuperiors = ''computer'' } après validation de l''éditeur concerné.'
+    }
+    'enregistrement_dc' {
+        Write-ADRemedyTitre 'Cohérence des comptes de contrôleurs de domaine'
+        $declares = @{}
+        foreach ($dc in (Get-ADRemedyControleurDomaine)) { $declares[[string]$dc.ComputerObjectDN] = $true }
+        foreach ($c in @(Get-ADObject -LDAPFilter '(&(objectCategory=computer)(|(userAccountControl:1.2.840.113556.1.4.803:=8192)(primaryGroupID=516)))' -Properties name, userAccountControl, primaryGroupID @script:ParamServeur)) {
+            $uac = [int64]$c.userAccountControl
+            $problemes = @()
+            if (($uac -band 8192) -eq 0) { $problemes += 'groupe principal 516 sans drapeau SERVER_TRUST_ACCOUNT' }
+            if ([int]$c.primaryGroupID -ne 516) { $problemes += "groupe principal $($c.primaryGroupID) au lieu de 516" }
+            if (-not ([string]$c.DistinguishedName -like "*,$($script:Domaine.DomainControllersContainer)")) { $problemes += 'hors de l''OU Domain Controllers' }
+            if (($uac -band 8192) -and -not $declares.ContainsKey([string]$c.DistinguishedName)) { $problemes += 'aucun objet NTDS Settings associé' }
+            if ($problemes.Count -eq 0) { continue }
+            Write-ADRemedyConstat ([string]$c.name) ($problemes -join ' ; ')
+            $inventaire += [pscustomobject]@{ Ordinateur = $c.name; Problemes = ($problemes -join ' ; '); DN = $c.DistinguishedName }
+        }
+    }
+    'ou_defaut' {
+        Write-ADRemedyTitre 'Conteneurs par défaut des nouveaux comptes'
+        foreach ($p in @(@{ Nom = 'utilisateurs'; Actuel = [string]$script:Domaine.UsersContainer; Defaut = "CN=Users,$dnDomaine"; Outil = 'redirusr' },
+                         @{ Nom = 'ordinateurs'; Actuel = [string]$script:Domaine.ComputersContainer; Defaut = "CN=Computers,$dnDomaine"; Outil = 'redircmp' })) {
+            if ($p.Actuel -eq $p.Defaut) { Write-ADRemedyInfo "Nouveaux $($p.Nom) : $($p.Actuel) (défaut)."; continue }
+            Write-ADRemedyConstat "Nouveaux $($p.Nom)" "redirigés vers $($p.Actuel) (retour au défaut : $($p.Outil) `"$($p.Defaut)`")"
+            $sddl = Get-ADRemedySddlAd $p.Actuel
+            foreach ($ace in @((ConvertFrom-ADRemedySddl $sddl).Ace | Where-Object { (Get-ADRemedySidLarge) -contains $_.Sid -and (Test-ADRemedyDroitEcriture $_.Droits) })) { Write-ADRemedyConstat $p.Actuel "droit d'écriture large : $($ace.Texte)" }
+        }
+    }
+    'groupe_dollar' {
+        Write-ADRemedyTitre 'Groupe d''audit SIDHistory (DOMAINE$$$)'
+        foreach ($g in @(Get-ADObject -LDAPFilter '(&(objectCategory=group)(sAMAccountName=*$$$))' -Properties sAMAccountName, whenCreated @script:ParamServeur)) {
+            Write-ADRemedyConstat ([string]$g.sAMAccountName) "présent (créé le $($g.whenCreated)) : l'ajout de SIDHistory est possible"
+            Write-ADRemedyInfo "Si aucune migration n'est en cours : Remove-ADGroup -Identity '$($g.DistinguishedName)'"
+        }
+    }
+    'doublons' {
+        Write-ADRemedyTitre 'Objets en conflit de réplication (CNF) et sAMAccountName en double'
+        foreach ($o in @(Get-ADObject -LDAPFilter '(|(name=*CNF:*)(sAMAccountName=$DUPLICATE-*))' -Properties sAMAccountName, whenCreated @script:ParamServeur)) {
+            Write-ADRemedyConstat ([string]$o.DistinguishedName) "créé le $($o.whenCreated)"
+            $inventaire += [pscustomobject]@{ DN = $o.DistinguishedName; Compte = $o.sAMAccountName; Creation = $o.whenCreated }
+        }
+    }
+    'java' {
+        Write-ADRemedyTitre 'Objets utilisant les attributs Java'
+        foreach ($o in @(Get-ADObject -LDAPFilter '(|(javaCodebase=*)(javaSerializedData=*)(javaFactory=*))' -Properties javaCodebase, javaFactory @script:ParamServeur)) {
+            Write-ADRemedyConstat ([string]$o.DistinguishedName) "javaCodebase=$($o.javaCodebase) javaFactory=$($o.javaFactory)"
+            $inventaire += [pscustomobject]@{ DN = $o.DistinguishedName; Codebase = $o.javaCodebase; Factory = $o.javaFactory }
+        }
+        Write-ADRemedyInfo 'Dans les applications Java qui interrogent l''annuaire : -Dcom.sun.jndi.ldap.object.trustURLCodebase=false'
+    }
+    'cluster' {
+        Write-ADRemedyTitre 'Comptes d''objets cluster (CNO/VCO)'
+        foreach ($c in @(Get-ADObject -LDAPFilter '(&(objectCategory=computer)(servicePrincipalName=MSClusterVirtualServer/*))' -Properties name, pwdLastSet @script:ParamServeur)) {
+            $age = Get-ADRemedyAgeJour $c.pwdLastSet
+            if ($null -ne $age -and $age -le 90) { Write-ADRemedyInfo "$($c.name) : mot de passe changé il y a $age jour(s)."; continue }
+            Write-ADRemedyConstat ([string]$c.name) "mot de passe inchangé depuis $age jour(s)"
+            $inventaire += [pscustomobject]@{ Cluster = $c.name; AgeMotDePasseJours = $age }
+        }
+        Write-ADRemedyInfo 'Sur un nœud du cluster : Repair-ClusterNameAccount (ou Gestionnaire du cluster > Plus d''actions > Réparer).'
+    }
+    'scripts_externes' {
+        Write-ADRemedyTitre 'Scripts de connexion hébergés hors du domaine'
+        foreach ($u in @(Get-ADObject -LDAPFilter '(&(objectCategory=person)(scriptPath=*))' -Properties sAMAccountName, scriptPath @script:ParamServeur)) {
+            $chemin = [string]$u.scriptPath
+            if ($chemin -notmatch '^\\\\([^\\]+)\\') { continue }
+            $hote = $Matches[1]
+            if ($hote -like "*$($script:Domaine.DNSRoot)" -or $hote -eq [string]$script:Domaine.NetBIOSName) { continue }
+            Write-ADRemedyConstat ([string]$u.sAMAccountName) "script $chemin"
+            $inventaire += [pscustomobject]@{ Compte = $u.sAMAccountName; Script = $chemin }
+        }
+    }
+    'fichiers_externes' {
+        Write-ADRemedyTitre 'Fichiers déployés par GPO depuis un autre domaine'
+        Write-ADRemedyInfo 'La liste détaillée provient du rapport PingCastle (objets signalés ci-dessus).'
+    }
+}
+foreach ($o in $ObjetsSignales) { $inventaire += [pscustomobject]@{ SignalePingCastle = $o['Ligne'] } }
+Export-ADRemedyInventaire -Objets $inventaire -Nom 'diagnostic'
+[% endblock %]

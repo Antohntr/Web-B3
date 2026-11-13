@@ -1,0 +1,54 @@
+[% extends 'script.ps1.j2' %]
+[% block corps %]
+$Strategie = [= cfg.strategie | default('caractere') | ps_str =]
+$DnService = "CN=Directory Service,CN=Windows NT,CN=Services,$script:ConfigNC"
+$service = Get-ADObject -Identity $DnService -Properties dSHeuristics, 'msDS-Other-Settings' @script:ParamServeur
+Write-ADRemedyAlerte 'Paramètre de FORÊT : la modification s''applique à tous les domaines de la forêt (droits Administrateurs de l''entreprise requis).'
+
+if ($Strategie -eq 'other_settings') {
+    $Parametre = [= cfg.parametre | default('') | ps_str =]
+    $Valeur = [= cfg.valeur | default('') | ps_str =]
+    $actuel = @($service.'msDS-Other-Settings' | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    $ligne = $actuel | Where-Object { $_ -like "$Parametre=*" } | Select-Object -First 1
+    Write-ADRemedyTitre 'msDS-Other-Settings'
+    if ($ligne -eq "$Parametre=$Valeur") { Write-ADRemedyInfo "$Parametre=$Valeur déjà présent : rien à corriger." }
+    else {
+        Write-ADRemedyConstat 'Directory Service' $(if ($ligne) { "valeur actuelle : $ligne" } else { "$Parametre absent" })
+        $nouveau = @($actuel | Where-Object { $_ -notlike "$Parametre=*" }) + @("$Parametre=$Valeur")
+        Invoke-ADRemedyAttribut -DN $DnService -Remplacer @{ 'msDS-Other-Settings' = [string[]]$nouveau } -Action "Positionner $Parametre=$Valeur" -Cible 'Directory Service'
+    }
+} else {
+    $Positions = [= cfg.positions | default([]) | list | ps =]          # positions (1 = premier caractère)
+    $ValeursRisque = [= cfg.valeurs_risque | default([]) | list | ps =] # valeurs dangereuses (vide = toute valeur différente de la cible)
+    $Cible = [= cfg.cible | default('0') | ps_str =]
+    $dsh = [string]$service.dSHeuristics
+    Write-ADRemedyTitre 'Attribut dSHeuristics'
+    Write-ADRemedyInfo ("Valeur actuelle : « {0} » ({1} caractère(s))" -f $dsh, $dsh.Length)
+    $car = $dsh.ToCharArray()
+    $longueur = [Math]::Max($dsh.Length, ($Positions | Measure-Object -Maximum).Maximum)
+    $modifie = $false
+    $nouveau = New-Object char[] $longueur
+    for ($i = 0; $i -lt $longueur; $i++) {
+        if ($i -lt $car.Length) { $nouveau[$i] = $car[$i] }
+        # Caractères de contrôle imposés par Windows : le 10e vaut « 1 », le 20e vaut « 2 ».
+        elseif ($i -eq 9) { $nouveau[$i] = '1' }
+        elseif ($i -eq 19) { $nouveau[$i] = '2' }
+        else { $nouveau[$i] = '0' }
+    }
+    foreach ($p in $Positions) {
+        $actuel = $(if ($p -le $dsh.Length) { [string]$dsh[$p - 1] } else { '' })
+        # Caractère absent = valeur par défaut « 0 ».
+        $risque = $(if ($ValeursRisque.Count -gt 0) { $ValeursRisque -contains $actuel } else { ($actuel -ne $Cible) -and -not ($actuel -eq '' -and $Cible -eq '0') })
+        if (-not $risque) { continue }
+        Write-ADRemedyConstat 'dSHeuristics' ("caractère {0} = « {1} » (attendu « {2} »)" -f $p, $actuel, $Cible)
+        $nouveau[$p - 1] = [char]$Cible
+        $modifie = $true
+    }
+    if (-not $modifie) { Write-ADRemedyInfo 'dSHeuristics conforme : rien à corriger.' }
+    else {
+        $texte = -join $nouveau
+        Write-ADRemedyInfo "Nouvelle valeur : « $texte »"
+        Invoke-ADRemedyAttribut -DN $DnService -Remplacer @{ dSHeuristics = $texte } -Action [= cfg.libelle | default('Corriger dSHeuristics') | ps_str =] -Cible 'dSHeuristics'
+    }
+}
+[% endblock %]

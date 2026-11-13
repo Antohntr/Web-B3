@@ -1,0 +1,108 @@
+{% extends 'base.html' %}
+{% import '_macros.html' as m with context %}
+{% block titre %}Plan — {{ SEMAINES[semaine][0] }}{% endblock %}
+{% block body_attrs %} data-suivi="{{ rapport.domain.fqdn }}|{{ rapport.generation_date.isoformat() if rapport.generation_date else analyse.nom_fichier }}"{% endblock %}
+{% block contenu %}
+{% include '_bandeau.html' %}
+
+<h1 class="titre-page">Plan de remédiation</h1>
+<nav class="onglets" aria-label="Semaines du plan">
+  {% for num, liste in par_semaine.items() %}
+    {% if num != 5 or liste %}
+    <a class="onglets__onglet" href="{{ url_for('site.plan_semaines', semaine=num) }}"{% if num == semaine %} aria-current="page"{% endif %}>
+      {{ 'Projets' if num == 5 else 'Semaine ' ~ num }} <span class="onglets__compte">({{ liste|length }})</span>
+    </a>
+    {% endif %}
+  {% endfor %}
+</nav>
+
+<div class="grille-plan">
+  <div>
+    <header class="semaine">
+      <h2>{{ SEMAINES[semaine][0] }}</h2>
+      <p>{{ SEMAINES[semaine][1] }}</p>
+    </header>
+
+    {% if toutes %}
+    <form class="filtres" method="get" action="{{ url_for('site.plan_semaines') }}">
+      <input type="hidden" name="semaine" value="{{ semaine }}">
+      <label>Gravité
+        <select name="gravite">
+          <option value="">Toutes</option>
+          {% for g in GRAVITES %}<option value="{{ g }}"{% if filtres.gravite == g %} selected{% endif %}>{{ LABELS[g] }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Mode
+        <select name="mode">
+          <option value="">Tous</option>
+          {% for mo in MODES %}<option value="{{ mo }}"{% if filtres.mode == mo %} selected{% endif %}>{{ LABELS[mo] }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Catégorie
+        <select name="categorie">
+          <option value="">Toutes</option>
+          {% for c in categories_presentes %}<option value="{{ c }}"{% if filtres.categorie == c %} selected{% endif %}>{{ CATEGORIES.get(c, c) }}</option>{% endfor %}
+        </select>
+      </label>
+      <button class="bouton bouton--secondaire" type="submit">Filtrer</button>
+      {% if filtres.gravite or filtres.mode or filtres.categorie %}<a href="{{ url_for('site.plan_semaines', semaine=semaine) }}">Réinitialiser</a>{% endif %}
+    </form>
+    <p class="discret" aria-live="polite">{{ actions|length }} action{{ 's' if actions|length > 1 }} affichée{{ 's' if actions|length > 1 }} sur {{ toutes|length }}.</p>
+    {% endif %}
+
+    {% if not toutes %}
+      <p class="vide">Aucune action pour cette étape.</p>
+    {% endif %}
+
+    <ol class="cartes">
+    {% for a in actions %}
+      <li class="carte-action" data-regle="{{ a.rule.risk_id }}">
+        <div class="carte-action__tete">
+          <span class="carte-action__ordre" aria-hidden="true">{{ a.ordre }}</span>
+          <h3 class="carte-action__titre"><a href="{{ url_for('site.action', ordre=a.ordre) }}"><span class="mono">{{ a.rule.risk_id }}</span> · {{ a.fiche.titre }}</a></h3>
+          <span class="carte-action__points">{{ a.rule.points }} pt{{ 's' if a.rule.points > 1 }}</span>
+        </div>
+        <p class="badges">{{ m.badge_gravite(a.gravite) }} {{ m.badge_impact(a.fiche.impact) }} {{ m.badge_mode(a.fiche.mode) }}
+          {% if a.fiche_generique %}<span class="badge badge--mode">fiche générique</span>{% endif %}</p>
+        <p class="carte-action__justif">{{ a.justification }}</p>
+        {% if a.rule.points == 0 %}<p class="carte-action__note">0 point au score, mais faille réelle.</p>{% endif %}
+        <div class="carte-action__pied">
+          <label class="case"><input type="checkbox" data-fait="{{ a.rule.risk_id }}"> Marquer comme fait</label>
+          <a href="{{ url_for('site.action', ordre=a.ordre) }}">Ouvrir la fiche<span class="visuellement-cache"> de {{ a.rule.risk_id }}</span></a>
+        </div>
+      </li>
+    {% endfor %}
+    </ol>
+  </div>
+
+  <aside class="colonne" aria-label="Résumé de l'étape">
+    {% if etape %}
+    <section class="carte">
+      <h2 class="carte__titre-petit">Score global en fin d'étape</h2>
+      <p class="evolution">{{ precedente.scores.global_score }} <span aria-hidden="true">→</span><span class="visuellement-cache">devient</span> <strong>{{ etape.scores.global_score }}</strong></p>
+      <p class="discret">Objectif, pas garantie. 0 = parfait.</p>
+    </section>
+    {% endif %}
+    {% if toutes %}
+    <section class="carte">
+      <h2 class="carte__titre-petit">Actions réalisées</h2>
+      <p class="avancement" data-compteur="{{ toutes|map(attribute='rule.risk_id')|join(' ') }}">—</p>
+      <p class="discret">Suivi enregistré dans ce navigateur uniquement.</p>
+    </section>
+    <section class="carte">
+      <h2 class="carte__titre-petit">Scripts de l'étape</h2>
+      <p><a class="bouton bouton--principal bouton--plein" href="{{ url_for('site.export_zip', semaine=semaine) }}">Télécharger le .zip ({{ toutes|length }})</a></p>
+      <p class="discret">Lisez <span class="mono">LISEZMOI.txt</span> : il donne l'ordre d'exécution.</p>
+    </section>
+    {% endif %}
+    <section class="carte carte--discrete">
+      <h2 class="carte__titre-petit">Comment lire une carte</h2>
+      <ul class="legende">
+        <li>{{ m.badge_gravite('critique') }} gain de sécurité (fond plein = critique)</li>
+        <li>{{ m.badge_impact('modere') }} risque de casse en production</li>
+        <li>{{ m.badge_mode('assiste') }} automatique, assisté (confirmation) ou procédure guidée</li>
+      </ul>
+    </section>
+  </aside>
+</div>
+{% endblock %}

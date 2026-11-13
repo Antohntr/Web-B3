@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Données sensibles : ne JAMAIS versionner de vrais rapports PingCastle
+rapports/
+ad_hc_*.html
+ad_hc_*.xml
+!samples/ad_hc_lab.adremedy.local.xml
+
+# Sorties générées
+sortie/
+dist/
+build/
+*.json.out
+
+# Éditeurs / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

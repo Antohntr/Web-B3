@@ -1,0 +1,82 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string[]]$Approbations = @()[% if cfg.strategie == 'inactif' %],
+    [int]$JoursInactivite = 365[% endif %][% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER Approbations
+    Domaines partenaires (trustPartner) à traiter. Par défaut : toutes les approbations concernées.
+[% if cfg.strategie == 'inactif' %]
+
+.PARAMETER JoursInactivite
+    Une approbation dont le mot de passe n'a pas changé depuis ce nombre de jours est inactive
+    (Windows le renouvelle tous les 30 jours). Défaut : 365.
+[% endif %][% endblock %]
+[% block corps %]
+$Strategie = [= cfg.strategie | ps_str =]
+# trustAttributes : 0x4 quarantaine (filtrage SID), 0x8 approbation de forêt, 0x20 intra-forêt,
+# 0x40 SIDHistory autorisé sur une forêt, 0x200 délégation TGT interdite, 0x800 délégation TGT autorisée.
+$approbs = @(Get-ADObject -LDAPFilter '(objectClass=trustedDomain)' -Properties trustPartner, trustAttributes, trustDirection, trustType, whenChanged, 'msDS-SupportedEncryptionTypes' @script:ParamServeur)
+if ($Approbations.Count -gt 0) { $approbs = @($approbs | Where-Object { $Approbations -contains [string]$_.trustPartner }) }
+if ($Strategie -eq 'azure_sso') { $approbs = @() }
+else {
+    Write-ADRemedyInfo "$($approbs.Count) approbation(s) examinée(s)."
+    Write-ADRemedyAlerte 'Corrigez aussi le côté distant de l''approbation (avec les administrateurs de l''autre domaine).'
+}
+
+foreach ($t in $approbs) {
+    $nom = [string]$t.trustPartner
+    $dn = [string]$t.DistinguishedName
+    $attr = [int64]$t.trustAttributes
+    $foret = ($attr -band 0x8) -ne 0
+    $intraForet = ($attr -band 0x20) -ne 0
+    $sortante = ([int]$t.trustDirection -band 2) -ne 0
+    Write-ADRemedyTitre ("Approbation {0} ({1}, trustAttributes=0x{2:X})" -f $nom, $(if ($foret) { 'forêt' } elseif ($intraForet) { 'intra-forêt' } else { 'externe' }), $attr)
+    switch ($Strategie) {
+        'filtrage_sid' {
+            if ($intraForet -or -not $sortante) { Write-ADRemedyInfo 'Non concernée.'; continue }
+            if ($foret -and ($attr -band 0x40)) {
+                Write-ADRemedyConstat $nom 'SIDHistory accepté à travers la forêt (0x40)'
+                Invoke-ADRemedyAttribut -DN $dn -Remplacer @{ trustAttributes = [int]($attr -band (-bnot 0x40)) } -Action 'Activer le filtrage des SID (netdom /enablesidhistory:no)' -Cible $nom
+            } elseif (-not $foret -and -not ($attr -band 0x4)) {
+                Write-ADRemedyConstat $nom 'approbation externe sans quarantaine'
+                Invoke-ADRemedyAttribut -DN $dn -Remplacer @{ trustAttributes = [int]($attr -bor 0x4) } -Action 'Activer la quarantaine (netdom /quarantine:yes)' -Cible $nom
+            } else { Write-ADRemedyInfo 'Filtrage des SID actif.' }
+        }
+        'delegation_tgt' {
+            if (-not $foret) { Write-ADRemedyInfo 'Non concernée (pas une approbation de forêt).'; continue }
+            if (($attr -band 0x800) -or -not ($attr -band 0x200)) {
+                Write-ADRemedyConstat $nom 'délégation de TGT autorisée'
+                Invoke-ADRemedyAttribut -DN $dn -Remplacer @{ trustAttributes = [int](($attr -band (-bnot 0x800)) -bor 0x200) } -Action 'Interdire la délégation de TGT (netdom /EnableTGTDelegation:No)' -Cible $nom
+            } else { Write-ADRemedyInfo 'Délégation de TGT interdite.' }
+        }
+        'aes' {
+            $types = [int64]$t.'msDS-SupportedEncryptionTypes'
+            if (($types -band 0x18) -eq 0x18) { Write-ADRemedyInfo 'AES activé.'; continue }
+            Write-ADRemedyConstat $nom ("types de chiffrement = 0x{0:X} (AES absent)" -f $types)
+            $nouveau = $(if ($types -eq 0) { 0x1C } else { $types -bor 0x18 })
+            Invoke-ADRemedyAttribut -DN $dn -Remplacer @{ 'msDS-SupportedEncryptionTypes' = [int]$nouveau } -Action 'Activer AES128/AES256 (RC4 conservé pendant la transition)' -Cible $nom
+        }
+        'inactif' {
+            $age = [int]((Get-Date) - [datetime]$t.whenChanged).TotalDays
+            if ($age -lt $JoursInactivite) { Write-ADRemedyInfo "Active (modifiée il y a $age jour(s))."; continue }
+            Write-ADRemedyConstat $nom "mot de passe d'approbation inchangé depuis $age jours"
+            $null = Invoke-ADRemedyAction -Cible $nom -Action 'Supprimer l''approbation (côté local)' -TypeSauvegarde 'Irreversible' `
+                -Avant @{ Description = "Approbation $nom supprimée : la recréer exige le mot de passe d'approbation des deux côtés (New trust)." } -Bloc {
+                Remove-ADObject -Identity $dn -Confirm:$false -ErrorAction Stop @script:ParamServeur
+            }
+        }
+        'downlevel' {
+            if ([int]$t.trustType -eq 1) { Write-ADRemedyConstat $nom 'approbation de type NT4 (downlevel)' } else { Write-ADRemedyInfo 'Approbation moderne (uplevel).' }
+        }
+    }
+}
+if ($Strategie -eq 'azure_sso') {
+    Write-ADRemedyTitre 'Compte AZUREADSSOACC (authentification unique transparente Entra ID)'
+    foreach ($c in @(Get-ADObject -LDAPFilter '(&(objectCategory=computer)(sAMAccountName=AZUREADSSOACC$))' -Properties pwdLastSet @script:ParamServeur)) {
+        $age = Get-ADRemedyAgeJour $c.pwdLastSet
+        if ($null -ne $age -and $age -gt 30) { Write-ADRemedyConstat 'AZUREADSSOACC' "clé Kerberos inchangée depuis $age jour(s)" } else { Write-ADRemedyInfo "Clé renouvelée il y a $age jour(s)." }
+    }
+    Write-ADRemedyInfo 'Sur le serveur Entra Connect : Import-Module AzureADSSO.psd1 ; New-AzureADSSOAuthenticationContext ; Update-AzureADSSOForest -OnPremCredentials (Get-Credential)'
+}
+[% endblock %]

@@ -1,0 +1,27 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string]$CibleLien = 'Domaine',
+    [string]$NomGpo = [= ('ADRemedy - ' ~ risk_id) | ps_str =][% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER CibleLien
+    Où lier la GPO : « Domaine », ou le DN de l'OU des postes de travail.
+
+.PARAMETER NomGpo
+    Nom de la GPO dédiée.
+[% endblock %]
+[% block corps %]
+$Types = [= cfg.types | list | ps =]
+$Commande = '"%SystemRoot%\System32\notepad.exe" "%1"'
+
+Write-ADRemedyTitre 'Ouverture des fichiers de script avec le Bloc-notes'
+$gpo = Get-ADRemedyGpo -Nom $NomGpo
+foreach ($t in $Types) {
+    $cle = "HKLM\SOFTWARE\Classes\$t\Shell\Open\Command"
+    $null = Invoke-ADRemedyAction -Cible "$NomGpo : $cle" -Action 'Associer au Bloc-notes (préférence de registre)' -Bloc {
+        Set-GPPrefRegistryValue -Name $NomGpo -Domain $script:Domaine.DNSRoot -Context Computer -Action Replace -Key $cle -ValueName '(default)' -Type ExpandString -Value $Commande | Out-Null
+    }
+}
+Invoke-ADRemedyGpoLien -NomGpo $NomGpo -Gpo $gpo -Cible $CibleLien
+Write-ADRemedyInfo 'Retour arrière : la GPO créée est supprimée (les préférences « Remplacer » restent en place sur les postes jusqu''à réinstallation de l''association).'
+[% endblock %]

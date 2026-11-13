@@ -1,0 +1,31 @@
+[% extends 'script.ps1.j2' %]
+[% block corps %]
+Write-ADRemedyTitre 'Recherche des mots de passe dans les préférences de GPO (attribut cpassword)'
+$parId = @{}
+foreach ($g in (Get-ADRemedyGpoListe)) { $parId[([string]$g.Id).Trim('{}').ToUpper()] = [string]$g.DisplayName }
+$racine = Join-Path (Get-ADRemedyCheminSysvol) 'Policies'
+$fichiers = @(Get-ChildItem -Path $racine -Recurse -Filter '*.xml' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'Preferences' })
+$total = 0
+foreach ($f in $fichiers) {
+    [xml]$xml = [IO.File]::ReadAllText($f.FullName)
+    $noeuds = @($xml.SelectNodes('//*[@cpassword and string-length(@cpassword) > 0]'))
+    if ($noeuds.Count -eq 0) { continue }
+    $id = ''
+    if ($f.FullName -match '\{([0-9A-Fa-f-]{36})\}') { $id = $Matches[1].ToUpper() }
+    $nomGpo = $(if ($parId.ContainsKey($id)) { $parId[$id] } else { $id })
+    foreach ($n in $noeuds) {
+        $element = $n.ParentNode            # <User>, <NTService>, <Task>, <DataSource>, <Drive>…
+        $compte = @($n.userName, $n.accountName, $n.runAs, $element.name) | Where-Object { $_ } | Select-Object -First 1
+        # Le mot de passe n'est JAMAIS affiché ni journalisé.
+        Write-ADRemedyConstat $nomGpo ("{0} : élément « {1} » (compte {2}) contient un mot de passe lisible par tout utilisateur du domaine" -f $f.Name, $element.LocalName, $compte)
+        [void]$element.ParentNode.RemoveChild($element)
+        $total++
+    }
+    Invoke-ADRemedyFichierSysvol -Chemin $f.FullName -NouveauContenu ([Text.Encoding]::UTF8.GetBytes($xml.OuterXml)) -GpoId $id `
+        -Action "Supprimer $($noeuds.Count) élément(s) de préférence contenant un mot de passe" -Cible $nomGpo
+}
+Write-ADRemedyInfo "$total élément(s) avec mot de passe trouvé(s)."
+if ($total -gt 0) {
+    Write-ADRemedyAlerte 'Ces mots de passe sont COMPROMIS : changez-les immédiatement partout où ils sont utilisés (et utilisez LAPS pour l''administrateur local).'
+}
+[% endblock %]

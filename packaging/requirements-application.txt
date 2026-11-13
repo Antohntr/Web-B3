@@ -1,0 +1,3 @@
+# Construction de l'application Windows (jalon 5) — en plus de requirements.txt
+pywebview==6.2.1       # fenêtre native (moteur Microsoft Edge WebView2)
+pyinstaller==6.22.3    # empaquetage en ADRemedy.exe

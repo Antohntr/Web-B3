@@ -1,0 +1,1059 @@
+# Base de connaissances de remédiation — catégorie « Anomalies » (A-*)
+#
+# Champs :
+#   titre        : intitulé clair en français
+#   danger       : pourquoi c'est dangereux (vulgarisé)
+#   gravite      : critique | haute | moyenne | faible   (gain de sécurité)
+#   impact       : faible | modere | eleve               (risque de casse en production)
+#   effort       : faible | moyen | eleve                 (charge de travail)
+#   famille      : modèle de script utilisé au jalon 3
+#   mode         : auto (correction scriptée) | assiste (correction scriptée avec confirmation
+#                  renforcée) | manuel (script de diagnostic + procédure guidée)
+#   actions      : étapes de remédiation
+#   precautions  : points de vigilance avant d'agir
+#   verification : comment vérifier que c'est corrigé
+#   projet       : true si la correction dépasse le cadre d'un plan de 4 semaines
+#   depend_de    : règles à traiter avant celle-ci (si elles sont aussi présentes)
+
+A-AdminSDHolder:
+  titre: Comptes portant encore la marque « administrateur » (adminCount=1)
+  danger: >-
+    Des comptes ont gardé l'attribut adminCount=1 alors qu'ils ne sont plus administrateurs.
+    Ils peuvent être d'anciens admins oubliés ou des comptes créés par un attaquant pour garder un accès.
+  gravite: haute
+  impact: faible
+  effort: moyen
+  famille: compte_attribut
+  mode: assiste
+  actions:
+    - Lister les comptes avec adminCount=1 qui ne sont membres d'aucun groupe privilégié.
+    - Vérifier l'historique de chaque compte (dernière connexion, créateur, usage).
+    - Remettre adminCount à vide et réactiver l'héritage des permissions sur ces comptes.
+  precautions:
+    - Un compte inconnu ou récent avec adminCount=1 peut être la trace d'une compromission ; investiguer avant de nettoyer.
+  verification: Get-ADObject -LDAPFilter "(adminCount=1)" ne doit renvoyer que des membres de groupes privilégiés.
+
+A-AnonymousAuthorizedGPO:
+  titre: Une GPO autorise l'accès anonyme au domaine
+  danger: >-
+    Une GPO assouplit les paramètres RestrictAnonymous / RestrictAnonymousSAM. Un attaquant sans
+    compte peut alors énumérer utilisateurs et groupes pour préparer son attaque.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: auto
+  actions:
+    - Identifier la GPO citée dans le rapport.
+    - Activer « Accès réseau ne pas autoriser l'énumération anonyme des comptes et partages SAM ».
+    - Remettre RestrictAnonymous et RestrictAnonymousSAM à 1.
+  precautions:
+    - De très vieux systèmes (NT4, certains NAS) peuvent dépendre de l'accès anonyme.
+  verification: Les clés HKLM\SYSTEM\CurrentControlSet\Control\Lsa\RestrictAnonymous(SAM) valent 1 sur les DC.
+
+A-AuditDC:
+  titre: Journalisation de sécurité insuffisante sur les contrôleurs de domaine
+  danger: >-
+    Sans audit correct, une attaque (force brute, ajout dans un groupe admin, DCSync…) ne laisse
+    aucune trace exploitable. On ne peut ni la détecter ni l'investiguer.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: gpo_audit
+  mode: auto
+  actions:
+    - Créer ou compléter une GPO liée à l'OU Domain Controllers avec la stratégie d'audit avancée recommandée.
+    - Activer « Forcer les paramètres de sous-catégorie de la stratégie d'audit ».
+    - Augmenter la taille du journal Sécurité (ex. 1 Go).
+  precautions:
+    - Vérifier la capacité de stockage et, si possible, centraliser les journaux (SIEM, WEF).
+  verification: auditpol /get /category:* sur un DC affiche les sous-catégories attendues en Succès/Échec.
+
+A-AuditPowershell:
+  titre: Journalisation PowerShell désactivée
+  danger: >-
+    PowerShell est l'outil préféré des attaquants. Sans journalisation des scripts, leurs commandes
+    restent invisibles.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: auto
+  actions:
+    - Activer « Turn on PowerShell Script Block Logging ».
+    - Activer « Turn on Module Logging » avec la liste de modules « * ».
+  precautions:
+    - Le volume du journal Microsoft-Windows-PowerShell/Operational augmente ; ajuster sa taille.
+  verification: Événements 4104 présents dans le journal PowerShell Operational après exécution d'un script.
+
+A-BackupMetadata:
+  titre: Sauvegarde de l'Active Directory trop ancienne
+  danger: >-
+    En cas d'attaque destructrice (rançongiciel) ou d'erreur grave, sans sauvegarde récente
+    l'annuaire ne peut pas être restauré : c'est toute l'entreprise qui s'arrête.
+  gravite: haute
+  impact: faible
+  effort: moyen
+  famille: dc_maintenance
+  mode: assiste
+  actions:
+    - Mettre en place une sauvegarde « état du système » quotidienne d'au moins un DC par domaine.
+    - Conserver une copie hors ligne / immuable.
+    - Tester une restauration en environnement isolé.
+  precautions:
+    - 'Une sauvegarde accessible depuis le domaine peut être chiffrée par un attaquant : isoler la cible.'
+  verification: repadmin /showbackup affiche une date de moins de 24 h à 7 jours.
+
+A-BadSuccessor:
+  titre: Délégation exploitable par l'attaque « BadSuccessor » (dMSA)
+  danger: >-
+    Des utilisateurs non privilégiés peuvent créer des comptes de service dMSA (Windows Server 2025)
+    et s'en servir pour usurper n'importe quel compte, y compris administrateur du domaine.
+  gravite: critique
+  impact: faible
+  effort: moyen
+  famille: acl
+  mode: assiste
+  actions:
+    - Lister les OU où des non-admins peuvent créer des objets msDS-DelegatedManagedServiceAccount.
+    - Retirer ces droits (Create Child, WriteDACL, WriteOwner, GenericAll) aux comptes non privilégiés.
+  precautions:
+    - Sauvegarder l'ACL de chaque OU avant modification (le script le fait).
+  verification: Relancer PingCastle ; la règle ne doit plus apparaître.
+
+A-CertEnrollChannelBinding:
+  titre: Inscription de certificats web sans protection étendue (ESC8)
+  danger: >-
+    Sans « Extended Protection », un attaquant peut relayer l'authentification d'une machine (même
+    un DC) vers le service web de certificats et obtenir un certificat à son nom.
+  gravite: haute
+  impact: modere
+  effort: faible
+  famille: pki
+  mode: assiste
+  actions:
+    - Dans IIS, sur /certsrv et les services CES, régler Extended Protection sur « Required ».
+    - Exiger HTTPS (voir A-CertEnrollHttp).
+  precautions:
+    - Des clients anciens ou des proxys TLS peuvent ne plus réussir à s'inscrire.
+  verification: Paramètre extendedProtection tokenChecking=Require dans la configuration IIS.
+  depend_de: [A-CertEnrollHttp]
+
+A-CertEnrollHttp:
+  titre: Inscription de certificats possible en HTTP (ESC8)
+  danger: >-
+    L'interface web de l'autorité de certification accepte le HTTP non chiffré, ce qui permet les
+    attaques par relais NTLM menant à la compromission du domaine.
+  gravite: haute
+  impact: modere
+  effort: faible
+  famille: pki
+  mode: assiste
+  actions:
+    - Dans IIS, supprimer la liaison HTTP du site d'inscription et ne garder que HTTPS.
+    - Si l'inscription web n'est pas utilisée, désinstaller le rôle Web Enrollment.
+  precautions:
+    - Prévenir les équipes qui utilisent l'URL http://serveur/certsrv.
+  verification: Une requête http://<serveur>/certsrv échoue.
+
+A-CertROCA:
+  titre: Certificat vulnérable à ROCA (clé privée récupérable)
+  danger: >-
+    La clé a été générée par une puce défectueuse : un attaquant peut recalculer la clé privée à
+    partir du certificat public et se faire passer pour son propriétaire.
+  gravite: haute
+  impact: modere
+  effort: moyen
+  famille: pki
+  mode: manuel
+  actions:
+    - Révoquer les certificats concernés encore valides.
+    - Réémettre de nouveaux certificats sur un matériel non vulnérable.
+    - Supprimer les certificats expirés concernés.
+  precautions:
+    - Identifier les services qui utilisent ces certificats avant révocation.
+  verification: Relancer PingCastle ; la règle ne doit plus apparaître.
+
+A-CertTempAgent:
+  titre: Modèle de certificat « agent d'inscription » ouvert à tous (ESC3)
+  danger: >-
+    N'importe quel utilisateur peut obtenir un certificat d'agent d'inscription et demander ensuite
+    des certificats au nom d'autres utilisateurs, y compris des administrateurs.
+  gravite: critique
+  impact: faible
+  effort: faible
+  famille: pki
+  mode: assiste
+  actions:
+    - Retirer le droit Enroll aux groupes larges (Domain Users, Authenticated Users…) sur le modèle.
+    - Restreindre les agents autorisés dans les propriétés de l'autorité de certification.
+  precautions:
+    - Vérifier qui utilise réellement ce modèle (cartes à puce, MDM).
+  verification: Get-ADObject sur le modèle ; l'ACL ne contient plus de groupe large avec Enroll.
+
+A-CertTempAnyPurpose:
+  titre: Modèle de certificat « tout usage » ou sans EKU (ESC2)
+  danger: >-
+    Un certificat sans restriction d'usage peut servir à s'authentifier, signer du code ou agir
+    comme agent d'inscription : un utilisateur standard peut s'en servir pour devenir administrateur.
+  gravite: critique
+  impact: faible
+  effort: faible
+  famille: pki
+  mode: assiste
+  actions:
+    - Restreindre les droits d'inscription du modèle aux seuls groupes qui en ont besoin.
+    - Remplacer « Any Purpose » par les EKU strictement nécessaires.
+    - Activer l'approbation par un gestionnaire si le modèle doit rester ouvert.
+  verification: Le modèle n'a plus d'EKU « Any Purpose » ou n'est plus inscriptible par des groupes larges.
+
+A-CertTempAnyone:
+  titre: Modèle de certificat modifiable par tout le monde (ESC4)
+  danger: >-
+    Tout utilisateur peut modifier le modèle pour le rendre vulnérable puis obtenir un certificat
+    d'administrateur.
+  gravite: critique
+  impact: faible
+  effort: faible
+  famille: pki
+  mode: assiste
+  actions:
+    - Retirer les droits d'écriture (Write, WriteDACL, WriteOwner, FullControl) aux groupes larges.
+  verification: L'ACL du modèle ne donne plus d'écriture à Everyone, Authenticated Users, Domain Users ou Domain Computers.
+
+A-CertTempCustomSubject:
+  titre: Modèle de certificat où le demandeur choisit l'identité (ESC1)
+  danger: >-
+    Le demandeur peut indiquer n'importe quel nom dans le certificat, par exemple celui de
+    l'administrateur du domaine, et s'authentifier ensuite à sa place. C'est l'une des attaques AD
+    les plus simples et les plus utilisées.
+  gravite: critique
+  impact: faible
+  effort: faible
+  famille: pki
+  mode: assiste
+  actions:
+    - Décocher « Fournir dans la demande » (Supply in the request) dans l'onglet Nom du sujet.
+    - À défaut, restreindre l'inscription et activer l'approbation par un gestionnaire.
+  precautions:
+    - 'Certains usages légitimes (certificats serveurs web) utilisent ce mode : passer par l''approbation.'
+  verification: msPKI-Certificate-Name-Flag n'a plus le bit ENROLLEE_SUPPLIES_SUBJECT (1).
+
+A-CertTempNoSecurity:
+  titre: Modèle de certificat sans extension de sécurité (ESC9)
+  danger: >-
+    Le certificat ne contient pas le SID de son propriétaire. Combiné à une modification de nom,
+    il permet d'usurper un autre compte.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: pki
+  mode: assiste
+  actions:
+    - Retirer le drapeau CT_FLAG_NO_SECURITY_EXTENSION (0x80000) de msPKI-Enrollment-Flag.
+  verification: msPKI-Enrollment-Flag ne contient plus la valeur 524288.
+
+A-CertWeakDSA:
+  titre: Certificat signé avec l'algorithme DSA
+  danger: DSA est un algorithme de signature obsolète et affaibli ; un certificat qui l'utilise n'offre plus de garantie fiable.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: pki_certificat_gpo
+  mode: assiste
+  actions:
+    - Retirer le certificat de la GPO qui le distribue.
+    - Réémettre si nécessaire les certificats qui en dépendent.
+  verification: Le certificat n'apparaît plus dans les GPO (Configuration ordinateur > Stratégies de clé publique).
+
+A-CertWeakRsaComponent:
+  titre: Certificat RSA avec un exposant faible
+  danger: Un exposant RSA trop petit rend certaines attaques mathématiques possibles sur la signature.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: pki_certificat_gpo
+  mode: assiste
+  actions:
+    - Retirer le certificat de la GPO qui le distribue.
+    - Réémettre les certificats dépendants avec une clé conforme.
+  verification: Le certificat n'apparaît plus dans les GPO.
+
+A-DC-Coerce:
+  titre: Contrôleurs de domaine exposés aux attaques de coercition (PetitPotam…)
+  danger: >-
+    Un attaquant peut forcer un DC à s'authentifier vers sa machine puis relayer cette
+    authentification (vers l'AD CS par exemple) pour prendre le contrôle du domaine.
+  gravite: haute
+  impact: eleve
+  effort: moyen
+  famille: dc_registre
+  mode: assiste
+  actions:
+    - Auditer d'abord le trafic NTLM sortant des DC (mode audit de « Restreindre NTLM »).
+    - Appliquer « Restreindre NTLM - trafic NTLM sortant vers des serveurs distants » sur l'OU Domain Controllers.
+    - Corriger les vulnérabilités de relais en aval (A-CertEnrollHttp, signature LDAP/SMB).
+  precautions:
+    - Les sauvegardes et copies de fichiers qui reposent sur NTLM depuis les DC peuvent casser.
+  verification: Plus d'événements 8001 inattendus après passage en mode blocage.
+
+A-DC-Spooler:
+  titre: Service Spouleur d'impression actif sur les contrôleurs de domaine
+  danger: >-
+    Le spouleur permet de forcer un DC à s'authentifier vers une machine pirate (PrinterBug) ;
+    c'est une étape classique de prise de contrôle du domaine.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: service_dc
+  mode: auto
+  actions:
+    - Arrêter et désactiver le service Spooler sur tous les DC (par GPO pour que ce soit durable).
+  precautions:
+    - Le nettoyage automatique des imprimantes publiées (printer pruning) ne fonctionnera plus.
+  verification: Get-Service Spooler sur chaque DC renvoie Stopped / Disabled.
+
+A-DC-WebClient:
+  titre: Service WebClient actif sur les contrôleurs de domaine
+  danger: Le service WebClient permet de forcer une authentification HTTP du DC, facilement relayable vers d'autres services.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: service_dc
+  mode: auto
+  actions:
+    - Désactiver le service WebClient sur les DC (sauf usage officiel, ex. logiciel de sauvegarde).
+  verification: Get-Service WebClient sur chaque DC renvoie Stopped / Disabled.
+
+A-DCLdapSign:
+  titre: Signature LDAP non exigée par les contrôleurs de domaine
+  danger: >-
+    Sans signature, un attaquant placé sur le réseau peut intercepter ou relayer des connexions
+    LDAP pour modifier l'annuaire à la place d'un utilisateur légitime.
+  gravite: haute
+  impact: eleve
+  effort: moyen
+  famille: dc_registre
+  mode: assiste
+  actions:
+    - Activer l'audit des liaisons LDAP non signées (événements 2889) pendant 1 à 2 semaines.
+    - Corriger les clients identifiés (copieurs, applications, Linux).
+    - Passer « Contrôleur de domaine - conditions requises pour la signature LDAP » à « Exiger la signature ».
+  precautions:
+    - Les équipements qui font des liaisons LDAP simples en clair (scanners, NAS) ne pourront plus s'authentifier.
+  verification: Plus aucun événement 2889 et la valeur LDAPServerIntegrity = 2 sur les DC.
+  depend_de: [A-LDAPSigningDisabled]
+
+A-DCLdapsChannelBinding:
+  titre: Liaison de canal LDAPS (channel binding) non exigée
+  danger: Sans channel binding, une connexion LDAPS peut être relayée par un attaquant comme une connexion LDAP classique.
+  gravite: moyenne
+  impact: eleve
+  effort: moyen
+  famille: dc_registre
+  mode: assiste
+  actions:
+    - Activer la journalisation (diagnostic « 16 LDAP Interface Events ») pour repérer les clients incompatibles.
+    - Passer LdapEnforceChannelBinding à 1 (si supporté) puis 2.
+  precautions:
+    - 'Clients anciens ou non mis à jour depuis 2020 : vérifier avant de passer à 2.'
+  verification: LdapEnforceChannelBinding = 2 sur chaque DC et plus d'événements 3039.
+
+A-DCLdapsProtocol:
+  titre: LDAPS accepte des protocoles SSL obsolètes
+  danger: SSL 2.0/3.0 sont cassés ; un attaquant peut déchiffrer les échanges LDAPS (mots de passe compris).
+  gravite: haute
+  impact: modere
+  effort: faible
+  famille: dc_registre
+  mode: auto
+  actions:
+    - Désactiver SSL 2.0 et SSL 3.0 côté serveur (clés SCHANNEL) sur chaque DC.
+    - Redémarrer le DC pour prise en compte.
+  precautions:
+    - Planifier le redémarrage DC par DC.
+  verification: Les clés SCHANNEL\Protocols\SSL 3.0\Server\Enabled valent 0.
+
+A-DCLdapsProtocolAdvanced:
+  titre: LDAPS accepte encore TLS 1.0 / 1.1
+  danger: TLS 1.0 et 1.1 sont dépréciés et affaiblis ; ils doivent céder la place à TLS 1.2 et plus.
+  gravite: faible
+  impact: modere
+  effort: faible
+  famille: dc_registre
+  mode: assiste
+  actions:
+    - Vérifier que les clients supportent TLS 1.2.
+    - Désactiver TLS 1.0 et 1.1 côté serveur sur les DC puis redémarrer.
+  precautions:
+    - Vieilles applications Java ou .NET peuvent ne plus se connecter.
+  verification: Les clés SCHANNEL\Protocols\TLS 1.0\Server\Enabled valent 0.
+  depend_de: [A-DCLdapsProtocol]
+
+A-DCRefuseComputerPwdChange:
+  titre: Les DC refusent le changement de mot de passe des ordinateurs
+  danger: Les mots de passe des comptes machines ne changent plus ; un mot de passe volé reste utilisable indéfiniment.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: auto
+  actions:
+    - Dans la GPO citée, passer « Contrôleur de domaine - refuser les modifications de mot de passe du compte d'ordinateur » à Désactivé.
+  verification: RefusePasswordChange = 0 dans HKLM\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters des DC.
+
+A-DnsZoneAUCreateChild:
+  titre: Tous les utilisateurs authentifiés peuvent créer des enregistrements DNS
+  danger: >-
+    Configuration par défaut, mais un utilisateur peut créer un enregistrement (ex. « wpad ») pour
+    détourner du trafic vers sa machine.
+  gravite: faible
+  impact: modere
+  effort: moyen
+  famille: dns_zone
+  mode: manuel
+  actions:
+    - Créer un groupe dédié aux enregistrements dynamiques et lui déléguer CreateChild.
+    - Retirer CreateChild à Authenticated Users sur les zones intégrées AD.
+  precautions:
+    - Les postes qui s'enregistrent eux-mêmes dans le DNS doivent rester couverts (via DHCP ou le groupe dédié).
+  verification: L'ACL de la zone ne donne plus CreateChild à Authenticated Users.
+
+A-DnsZoneTransfert:
+  titre: Transfert de zone DNS autorisé vers n'importe quel serveur
+  danger: N'importe qui peut télécharger toute la zone DNS, c'est-à-dire la cartographie complète du réseau.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: dns_zone
+  mode: auto
+  actions:
+    - Interdire les transferts de zone ou les limiter aux serveurs DNS secondaires explicites.
+  verification: Get-DnsServerZone | Select ZoneName, SecureSecondaries ne montre plus TransferAnyServer.
+
+A-DnsZoneUpdate1:
+  titre: Zones DNS critiques acceptant les mises à jour anonymes
+  danger: >-
+    N'importe quel appareil, sans compte, peut modifier les enregistrements de la zone du domaine
+    et rediriger le trafic vers un serveur pirate.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: dns_zone
+  mode: auto
+  actions:
+    - Passer les mises à jour dynamiques des zones concernées à « Sécurisées uniquement ».
+  precautions:
+    - Les équipements non membres du domaine qui s'enregistraient eux-mêmes devront passer par DHCP.
+  verification: Get-DnsServerZone | Where DynamicUpdate -eq 'NonsecureAndSecure' ne renvoie rien.
+
+A-DnsZoneUpdate2:
+  titre: Autres zones DNS acceptant les mises à jour anonymes
+  danger: Des zones secondaires peuvent être modifiées sans authentification, ce qui permet de détourner du trafic.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: dns_zone
+  mode: auto
+  actions:
+    - Passer les mises à jour dynamiques de toutes les zones à « Sécurisées uniquement ».
+  verification: Aucune zone en NonsecureAndSecure.
+  depend_de: [A-DnsZoneUpdate1]
+
+A-DsHeuristicsAllowAnonNSPI:
+  titre: Accès anonyme au protocole NSPI (carnet d'adresses) autorisé
+  danger: Un attaquant sans compte peut interroger le carnet d'adresses et énumérer les utilisateurs.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: dsheuristics
+  mode: assiste
+  actions:
+    - Remettre à 0 le 8e caractère de l'attribut dSHeuristics.
+  precautions:
+    - Attribut à l'échelle de la forêt ; sauvegarder la valeur avant modification (le script le fait).
+  verification: Le 8e caractère de dSHeuristics vaut 0 (ou l'attribut est vide).
+
+A-DsHeuristicsAnonymous:
+  titre: Accès anonyme à l'annuaire activé au niveau de la forêt
+  danger: N'importe qui sur le réseau peut lire l'annuaire sans compte (utilisateurs, groupes, machines).
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: dsheuristics
+  mode: assiste
+  actions:
+    - Remettre à 0 le 7e caractère de l'attribut dSHeuristics s'il vaut 2.
+  verification: Le 7e caractère de dSHeuristics vaut 0.
+
+A-DsHeuristicsDoNotVerifyUniqueness:
+  titre: Contrôle d'unicité des UPN/SPN désactivé
+  danger: Des comptes peuvent porter le même UPN ou SPN, ce qui permet des usurpations d'identité Kerberos.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: dsheuristics
+  mode: assiste
+  actions:
+    - Remettre à 0 le 21e caractère de l'attribut dSHeuristics.
+    - Rechercher et corriger les doublons existants (setspn -X).
+  verification: Le 21e caractère de dSHeuristics vaut 0 et setspn -X ne trouve aucun doublon.
+
+A-DsHeuristicsLDAPSecurity:
+  titre: Protection CVE-2021-42291 non activée
+  danger: Sans cette protection, des utilisateurs peuvent créer ou modifier des objets ordinateurs de manière à élever leurs privilèges.
+  gravite: moyenne
+  impact: modere
+  effort: faible
+  famille: dsheuristics
+  mode: assiste
+  actions:
+    - Suivre KB5008383 et passer les 28e et 29e caractères de dSHeuristics à 1 (LDAPAddAutZVerifications, LDAPOwnerModify).
+  precautions:
+    - Attention aux caractères de contrôle aux positions 10 et 20 ; le script recalcule la chaîne correctement.
+  verification: Les 28e et 29e caractères de dSHeuristics valent 1.
+
+A-Guest:
+  titre: Compte Invité (Guest) du domaine activé
+  danger: Le compte Invité permet un accès au domaine sans identité réelle et souvent sans mot de passe.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: compte_desactivation
+  mode: auto
+  actions:
+    - Désactiver le compte Invité du domaine (SID se terminant par -501).
+  verification: (Get-ADUser -Identity "<SID domaine>-501").Enabled vaut False.
+
+A-HardenedPaths:
+  titre: Chemins UNC renforcés (Hardened Paths) mal configurés
+  danger: Sans « Hardened Paths » sur SYSVOL et NETLOGON, un attaquant réseau peut injecter de fausses GPO et prendre le contrôle des postes.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: auto
+  actions:
+    - Configurer \\*\SYSVOL et \\*\NETLOGON avec RequireMutualAuthentication=1, RequireIntegrity=1.
+    - Supprimer les exceptions qui affaiblissent ces chemins.
+  verification: Les valeurs sont présentes dans HKLM\SOFTWARE\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths.
+
+A-Krbtgt:
+  titre: Mot de passe du compte krbtgt jamais (ou trop rarement) changé
+  danger: >-
+    Le compte krbtgt signe tous les tickets Kerberos. Si son secret a fuité, un attaquant peut
+    fabriquer des « Golden Tickets » et rester administrateur du domaine indéfiniment.
+  gravite: haute
+  impact: modere
+  effort: moyen
+  famille: krbtgt
+  mode: assiste
+  actions:
+    - Vérifier que la réplication AD fonctionne parfaitement (repadmin /replsummary).
+    - Changer une première fois le mot de passe krbtgt et attendre la réplication complète.
+    - Attendre au moins 10 heures (durée de vie d'un ticket), puis changer une seconde fois.
+    - Planifier ensuite un changement régulier (tous les 6 mois par exemple).
+  precautions:
+    - Deux changements trop rapprochés invalident tous les tickets et peuvent bloquer les DC non répliqués.
+  verification: (Get-ADUser krbtgt -Properties PasswordLastSet).PasswordLastSet récent.
+
+A-LAPS-Joined-Computers:
+  titre: Mots de passe LAPS lisibles par les utilisateurs ayant joint des machines
+  danger: L'utilisateur qui a joint une machine au domaine en reste propriétaire et peut lire le mot de passe administrateur local géré par LAPS.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: acl
+  mode: assiste
+  actions:
+    - Changer le propriétaire des objets ordinateurs listés en « Domain Admins ».
+    - Retirer au créateur les droits « All extended rights » et d'écriture sur ces objets.
+  verification: L'ACL des ordinateurs listés ne mentionne plus l'utilisateur créateur.
+
+A-LAPS-Not-Installed:
+  titre: LAPS non déployé (mots de passe administrateur local identiques)
+  danger: >-
+    Souvent le même mot de passe administrateur local sur tous les postes : un seul poste compromis
+    suffit pour se propager à tout le parc.
+  gravite: haute
+  impact: faible
+  effort: moyen
+  famille: laps
+  mode: assiste
+  actions:
+    - Déployer Windows LAPS (intégré depuis avril 2023) via GPO ou Intune.
+    - Mettre à jour le schéma si besoin (Update-LapsADSchema) et déléguer les droits de lecture.
+    - Activer la rotation automatique des mots de passe.
+  precautions:
+    - Définir qui peut lire les mots de passe avant de déployer.
+  verification: Get-LapsADPassword -Identity <poste> renvoie un mot de passe récent.
+
+A-LDAPSigningDisabled:
+  titre: Signature LDAP côté client explicitement désactivée par GPO
+  danger: 'Une GPO interdit la signature LDAP aux clients : leurs échanges avec l''annuaire peuvent être interceptés ou modifiés.'
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: auto
+  actions:
+    - Dans la GPO citée, passer « Sécurité réseau - conditions requises pour la signature de client LDAP » à « Négocier la signature ».
+  verification: LDAPClientIntegrity >= 1 dans HKLM\SYSTEM\CurrentControlSet\Services\LDAP.
+
+A-LMHashAuthorized:
+  titre: Stockage des empreintes LM autorisé par GPO
+  danger: L'empreinte LM se casse en quelques secondes ; tout mot de passe stocké ainsi est quasiment en clair.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: auto
+  actions:
+    - Activer « Sécurité réseau - ne pas stocker de valeurs de hachage de niveau LAN Manager ».
+    - Faire changer les mots de passe des comptes concernés pour effacer les anciennes empreintes LM.
+  verification: NoLMHash = 1 dans HKLM\SYSTEM\CurrentControlSet\Control\Lsa.
+
+A-LimitBlankPasswordUse:
+  titre: Comptes sans mot de passe utilisables depuis le réseau
+  danger: Un compte local sans mot de passe devient accessible à distance, sans aucune authentification réelle.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: auto
+  actions:
+    - Activer « Comptes - restreindre l'utilisation de mots de passe vides par le compte local à l'ouverture de session console ».
+  verification: LimitBlankPasswordUse = 1 dans HKLM\SYSTEM\CurrentControlSet\Control\Lsa.
+
+A-MD2IntermediateCert:
+  titre: Certificat intermédiaire signé en MD2
+  danger: MD2 est cassé ; un faux certificat peut être fabriqué avec la même signature.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: pki_certificat_gpo
+  mode: assiste
+  actions:
+    - Retirer le certificat de la GPO qui le distribue et réémettre les certificats dépendants.
+  verification: Le certificat n'apparaît plus dans les GPO.
+
+A-MD2RootCert:
+  titre: Certificat racine signé en MD2
+  danger: Algorithme de hachage obsolète ; pour une racine, le risque est plus limité mais le certificat doit être remplacé.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: pki_certificat_gpo
+  mode: assiste
+  actions:
+    - Retirer le certificat racine de la GPO et le remplacer si besoin.
+  verification: Le certificat n'apparaît plus dans les GPO.
+
+A-MD4IntermediateCert:
+  titre: Certificat intermédiaire signé en MD4
+  danger: MD4 est cassé ; un faux certificat peut être fabriqué avec la même signature.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: pki_certificat_gpo
+  mode: assiste
+  actions:
+    - Retirer le certificat de la GPO qui le distribue et réémettre les certificats dépendants.
+  verification: Le certificat n'apparaît plus dans les GPO.
+
+A-MD4RootCert:
+  titre: Certificat racine signé en MD4
+  danger: Algorithme de hachage obsolète ; le certificat doit être remplacé.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: pki_certificat_gpo
+  mode: assiste
+  actions:
+    - Retirer le certificat racine de la GPO et le remplacer si besoin.
+  verification: Le certificat n'apparaît plus dans les GPO.
+
+A-MD5IntermediateCert:
+  titre: Certificat intermédiaire signé en MD5
+  danger: MD5 permet des collisions pratiques ; des faux certificats ont déjà été fabriqués ainsi (Flame).
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: pki_certificat_gpo
+  mode: assiste
+  actions:
+    - Retirer le certificat de la GPO qui le distribue et réémettre les certificats dépendants.
+  verification: Le certificat n'apparaît plus dans les GPO.
+
+A-MD5RootCert:
+  titre: Certificat racine signé en MD5
+  danger: Algorithme de hachage obsolète ; le certificat doit être remplacé.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: pki_certificat_gpo
+  mode: assiste
+  actions:
+    - Retirer le certificat racine de la GPO et le remplacer si besoin.
+  verification: Le certificat n'apparaît plus dans les GPO.
+
+A-MembershipEveryone:
+  titre: Une GPO ajoute « tout le monde » dans un groupe local sensible
+  danger: >-
+    Une GPO place Everyone / Authenticated Users dans un groupe local (Administrateurs, Bureau à
+    distance…) : tous les utilisateurs du domaine obtiennent ces droits sur les machines visées.
+  gravite: haute
+  impact: modere
+  effort: faible
+  famille: gpo_groupes_locaux
+  mode: assiste
+  actions:
+    - Modifier la GPO citée pour remplacer le groupe large par un groupe ciblé.
+  precautions:
+    - Identifier qui utilise réellement ces accès avant de les retirer.
+  verification: La GPO ne contient plus de membre Everyone / Authenticated Users / Domain Users dans un groupe local sensible.
+
+A-MinPwdLen:
+  titre: Longueur minimale des mots de passe trop courte
+  danger: Des mots de passe de moins de 8 caractères se cassent en quelques minutes hors ligne.
+  gravite: haute
+  impact: modere
+  effort: faible
+  famille: politique_mdp
+  mode: assiste
+  actions:
+    - Fixer la longueur minimale à 12 caractères minimum (recommandation ANSSI) dans la Default Domain Policy ou via FGPP.
+    - Communiquer auprès des utilisateurs avant l'expiration suivante.
+  precautions:
+    - Le changement ne s'applique qu'au prochain changement de mot de passe.
+  verification: (Get-ADDefaultDomainPasswordPolicy).MinPasswordLength >= 12.
+
+A-NTFRSOnSysvol:
+  titre: SYSVOL encore répliqué avec l'ancien protocole NTFRS
+  danger: NTFRS est obsolète, non supporté et peu fiable ; il empêche aussi de monter en version de DC.
+  gravite: moyenne
+  impact: eleve
+  effort: eleve
+  famille: dc_maintenance
+  mode: manuel
+  projet: true
+  actions:
+    - Migrer SYSVOL de FRS vers DFSR avec dfsrmig (états Prepared, Redirected, Eliminated).
+  precautions:
+    - Vérifier la santé de la réplication avant chaque étape ; prévoir une fenêtre de maintenance.
+  verification: dfsrmig /getglobalstate renvoie « Eliminated ».
+
+A-NoGPOLLMNR:
+  titre: Protocole LLMNR non désactivé
+  danger: >-
+    LLMNR permet à un attaquant sur le réseau local de répondre à la place d'un serveur et de
+    récupérer les empreintes de mots de passe (outil Responder). C'est l'attaque n°1 des tests d'intrusion internes.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: auto
+  actions:
+    - Activer « Désactiver la résolution de noms multidiffusion » dans une GPO appliquée à tout le domaine.
+    - Désactiver aussi NetBIOS sur TCP/IP (DHCP ou script) dans la mesure du possible.
+  verification: EnableMulticast = 0 dans HKLM\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient.
+
+A-NoNetSessionHardening:
+  titre: Énumération des sessions réseau ouverte (NetCease absent)
+  danger: N'importe quel utilisateur peut savoir où sont connectés les administrateurs, ce qui guide les attaquants (BloodHound).
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: gpo_registre
+  mode: auto
+  actions:
+    - Restreindre l'énumération SrvsvcSessionInfo aux administrateurs (script NetCease ou GPO registre).
+  verification: La valeur SrvsvcSessionInfo du registre LanmanServer\DefaultSecurity est durcie.
+
+A-NoServicePolicy:
+  titre: Pas de politique de mot de passe dédiée aux comptes de service
+  danger: Les comptes de service ont souvent des mots de passe faibles et jamais changés, cible du Kerberoasting.
+  gravite: faible
+  impact: faible
+  effort: moyen
+  famille: politique_mdp
+  mode: assiste
+  actions:
+    - Créer une stratégie de mot de passe affinée (FGPP) exigeant 20+ caractères pour les comptes de service.
+    - Migrer les comptes de service vers des gMSA quand c'est possible.
+  verification: Get-ADFineGrainedPasswordPolicy liste une stratégie appliquée au groupe des comptes de service.
+
+A-NotEnoughDC:
+  titre: Un seul contrôleur de domaine
+  danger: La panne de l'unique DC arrête toute l'entreprise (authentification, GPO, DNS).
+  gravite: moyenne
+  impact: faible
+  effort: eleve
+  famille: dc_maintenance
+  mode: manuel
+  projet: true
+  actions:
+    - Installer au moins un second contrôleur de domaine sur un autre hôte physique.
+  verification: (Get-ADDomainController -Filter *).Count >= 2.
+
+A-NullSession:
+  titre: Lecture de l'annuaire possible sans compte (session nulle)
+  danger: Un attaquant sans identifiant récupère la liste des utilisateurs, groupes et la politique de mot de passe.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: info
+  mode: manuel
+  actions:
+    - Corriger les règles qui en sont la cause (A-PreWin2000Anonymous, A-DsHeuristicsAnonymous, A-AnonymousAuthorizedGPO).
+    - Vérifier avec le mode scanner de PingCastle ou rpcclient -U "" -N.
+  verification: Une session anonyme ne permet plus d'énumérer les utilisateurs.
+  depend_de: [A-PreWin2000Anonymous, A-DsHeuristicsAnonymous, A-AnonymousAuthorizedGPO]
+
+A-PreWin2000Anonymous:
+  titre: Groupe « Accès compatible pré-Windows 2000 » contenant Anonyme/Tout le monde
+  danger: Ce groupe donne un droit de lecture large sur l'annuaire ; avec Anonyme dedans, l'annuaire est lisible sans compte.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: groupe_membres
+  mode: auto
+  actions:
+    - Retirer Everyone et Anonymous Logon du groupe en gardant Authenticated Users.
+    - Redémarrer les DC (ou attendre le rafraîchissement des jetons) pour prise en compte.
+  verification: Get-ADGroupMember « Pre-Windows 2000 Compatible Access » ne contient plus S-1-1-0 ni S-1-5-7.
+
+A-PreWin2000AuthenticatedUsers:
+  titre: Groupe « Accès compatible pré-Windows 2000 » contenant Authenticated Users
+  danger: Configuration héritée qui donne plus de droits de lecture que nécessaire à tous les utilisateurs.
+  gravite: faible
+  impact: modere
+  effort: faible
+  famille: groupe_membres
+  mode: assiste
+  actions:
+    - Retirer Authenticated Users du groupe (recommandation avancée).
+  precautions:
+    - Certaines applications anciennes lisant des attributs utilisateurs peuvent échouer ; tester d'abord.
+  verification: Le groupe est vide.
+  depend_de: [A-PreWin2000Anonymous]
+
+A-PreWin2000Other:
+  titre: Membres inhabituels dans le groupe « Accès compatible pré-Windows 2000 »
+  danger: Des comptes ont été ajoutés à ce groupe et disposent d'un droit de lecture étendu sur l'annuaire.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: groupe_membres
+  mode: auto
+  actions:
+    - Retirer les membres ajoutés en gardant Authenticated Users, puis redémarrer les DC.
+  verification: Le groupe ne contient plus que Authenticated Users.
+
+A-ProtectedUsers:
+  titre: Groupe Protected Users absent
+  danger: Ce groupe apporte des protections fortes aux comptes sensibles ; son absence signale un schéma ou des DC trop anciens.
+  gravite: faible
+  impact: faible
+  effort: moyen
+  famille: info
+  mode: manuel
+  actions:
+    - Transférer le rôle PDC à un DC Windows Server 2012 R2 ou plus récent ; le groupe est alors créé automatiquement.
+  verification: Get-ADGroup "Protected Users" renvoie le groupe.
+
+A-PwdGPO:
+  titre: Mot de passe présent dans une GPO
+  danger: >-
+    Les mots de passe des préférences GPO sont chiffrés avec une clé publiée par Microsoft : tout
+    utilisateur du domaine peut les lire en clair. Ils doivent être considérés comme compromis.
+  gravite: critique
+  impact: faible
+  effort: faible
+  famille: gpo_preferences_mdp
+  mode: assiste
+  actions:
+    - Supprimer l'élément de préférence contenant le mot de passe (fichier Groups.xml, Services.xml…).
+    - Changer immédiatement le mot de passe exposé partout où il est utilisé.
+    - Remplacer l'usage par LAPS s'il s'agit de l'administrateur local.
+  verification: Aucun attribut cpassword dans \\<domaine>\SYSVOL (findstr /S /I cpassword).
+
+A-ReversiblePwd:
+  titre: Une GPO active le stockage réversible des mots de passe
+  danger: Les mots de passe sont stockés de manière déchiffrable, c'est-à-dire quasiment en clair dans l'annuaire.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: politique_mdp
+  mode: auto
+  actions:
+    - Désactiver « Enregistrer les mots de passe en utilisant un chiffrement réversible » dans la GPO citée.
+    - Faire changer le mot de passe des comptes concernés.
+  verification: (Get-ADDefaultDomainPasswordPolicy).ReversibleEncryptionEnabled vaut False.
+
+A-RootDseAnonBinding:
+  titre: Liaison anonyme au RootDSE autorisée
+  danger: Un anonyme peut interroger les informations de base de l'annuaire (noms, versions), utiles à la reconnaissance.
+  gravite: faible
+  impact: modere
+  effort: faible
+  famille: dsheuristics
+  mode: assiste
+  actions:
+    - Ajouter « DenyUnauthenticatedBind=1 » à msDS-Other-Settings (CN=Directory Service,…).
+  precautions:
+    - Certains équipements découvrent le domaine via un RootDSE anonyme ; tester.
+  verification: msDS-Other-Settings contient DenyUnauthenticatedBind=1.
+
+A-SHA0IntermediateCert:
+  titre: Certificat intermédiaire signé en SHA-0
+  danger: SHA-0 est cassé ; un faux certificat peut être fabriqué.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: pki_certificat_gpo
+  mode: assiste
+  actions:
+    - Retirer le certificat de la GPO qui le distribue et réémettre les certificats dépendants.
+  verification: Le certificat n'apparaît plus dans les GPO.
+
+A-SHA0RootCert:
+  titre: Certificat racine signé en SHA-0
+  danger: Algorithme obsolète ; le certificat doit être remplacé.
+  gravite: faible
+  impact: faible
+  effort: faible
+  famille: pki_certificat_gpo
+  mode: assiste
+  actions:
+    - Retirer le certificat racine de la GPO et le remplacer si besoin.
+  verification: Le certificat n'apparaît plus dans les GPO.
+
+A-SHA1IntermediateCert:
+  titre: Certificat intermédiaire signé en SHA-1
+  danger: SHA-1 permet des collisions démontrées ; il n'est plus accepté par les navigateurs.
+  gravite: faible
+  impact: faible
+  effort: moyen
+  famille: pki_certificat_gpo
+  mode: assiste
+  actions:
+    - Réémettre le certificat intermédiaire en SHA-256 puis retirer l'ancien de la GPO.
+  verification: Le certificat n'apparaît plus dans les GPO.
+
+A-SHA1RootCert:
+  titre: Certificat racine signé en SHA-1
+  danger: Algorithme déprécié ; à remplacer lors du prochain renouvellement de la PKI.
+  gravite: faible
+  impact: faible
+  effort: moyen
+  famille: pki_certificat_gpo
+  mode: assiste
+  actions:
+    - Planifier le renouvellement de la racine en SHA-256 et retirer l'ancienne de la GPO.
+  verification: Le certificat n'apparaît plus dans les GPO.
+
+A-SMB2SignatureNotEnabled:
+  titre: Signature SMB non activée sur les contrôleurs de domaine
+  danger: Sans signature SMB, un attaquant peut relayer ou modifier les échanges de fichiers (y compris les GPO).
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: gpo_parametre
+  mode: auto
+  actions:
+    - Activer « Serveur réseau Microsoft - communications signées numériquement (lorsque le client l'accepte) ».
+  verification: EnableSecuritySignature = 1 dans HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters.
+
+A-SMB2SignatureNotRequired:
+  titre: Signature SMB non exigée sur les contrôleurs de domaine
+  danger: Tant que la signature n'est pas obligatoire, un attaquant peut forcer une session non signée et la relayer.
+  gravite: moyenne
+  impact: modere
+  effort: faible
+  famille: gpo_parametre
+  mode: assiste
+  actions:
+    - Activer « Serveur réseau Microsoft - communications signées numériquement (toujours) » sur l'OU Domain Controllers.
+  precautions:
+    - Très vieux clients SMB (imprimantes, NAS) peuvent ne plus accéder aux partages SYSVOL/NETLOGON.
+  verification: RequireSecuritySignature = 1 dans LanmanServer\Parameters sur les DC.
+  depend_de: [A-SMB2SignatureNotEnabled]
+
+A-SmartCardPwdRotation:
+  titre: Rotation automatique des secrets des comptes carte à puce désactivée
+  danger: Le secret NTLM des comptes « carte à puce obligatoire » ne change jamais ; s'il est volé, il reste valable à vie.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: domaine_attribut
+  mode: auto
+  actions:
+    - Vérifier le niveau fonctionnel (Windows Server 2016 minimum).
+    - Mettre msDS-ExpirePasswordsOnSmartCardOnlyAccounts à TRUE à la racine du domaine.
+  verification: Get-ADObject <racine> -Properties msDS-ExpirePasswordsOnSmartCardOnlyAccounts renvoie True.
+
+A-SmartCardRequired:
+  titre: Comptes carte à puce dont le secret n'a pas changé depuis longtemps
+  danger: Ces comptes possèdent un secret NTLM caché qui ne change pas ; volé une fois, il donne un accès permanent.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: compte_attribut
+  mode: assiste
+  actions:
+    - Activer la rotation automatique (A-SmartCardPwdRotation).
+    - Pour un effet immédiat, décocher puis recocher « carte à puce requise » afin de régénérer le secret.
+  verification: pwdLastSet des comptes concernés est récent.
+  depend_de: [A-SmartCardPwdRotation]
+
+A-UnixPwd:
+  titre: Mots de passe stockés dans les attributs unixUserPassword / userPassword
+  danger: Ces attributs peuvent contenir des mots de passe lisibles par d'autres utilisateurs de l'annuaire.
+  gravite: moyenne
+  impact: modere
+  effort: faible
+  famille: compte_attribut
+  mode: assiste
+  actions:
+    - Vider les attributs unixUserPassword et userPassword des comptes listés.
+    - Changer le mot de passe des comptes concernés.
+  precautions:
+    - Vérifier qu'aucun système Unix/Linux ne s'appuie encore sur ces attributs.
+  verification: Get-ADUser -LDAPFilter "(|(unixUserPassword=*)(userPassword=*))" ne renvoie rien.
+
+A-WSUS-SslProtocol:
+  titre: Serveur WSUS utilisant des protocoles SSL obsolètes
+  danger: Les mises à jour peuvent être interceptées et altérées si le canal chiffré est faible.
+  gravite: moyenne
+  impact: modere
+  effort: faible
+  famille: serveur_registre
+  mode: assiste
+  actions:
+    - Désactiver SSL 2.0/3.0 (et idéalement TLS 1.0/1.1) sur le serveur WSUS puis redémarrer.
+  verification: Les clés SCHANNEL du serveur WSUS désactivent les protocoles obsolètes.
+
+A-WeakRSARootCert:
+  titre: Certificat avec une clé RSA inférieure à 1024 bits
+  danger: Une clé RSA aussi courte peut être cassée ; le certificat n'offre plus aucune garantie.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: pki_certificat_gpo
+  mode: assiste
+  actions:
+    - Retirer le certificat de la GPO et réémettre les certificats dépendants avec une clé d'au moins 2048 bits.
+  verification: Le certificat n'apparaît plus dans les GPO.
+
+A-WeakRSARootCert2:
+  titre: Certificat avec une clé RSA entre 1024 et 2048 bits
+  danger: Ces clés sont considérées comme trop faibles pour une utilisation à long terme.
+  gravite: faible
+  impact: faible
+  effort: moyen
+  famille: pki_certificat_gpo
+  mode: assiste
+  actions:
+    - Planifier le remplacement par un certificat RSA 2048 bits minimum puis retirer l'ancien de la GPO.
+  verification: Le certificat n'apparaît plus dans les GPO.

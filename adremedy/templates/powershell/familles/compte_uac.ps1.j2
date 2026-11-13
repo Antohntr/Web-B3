@@ -1,0 +1,53 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string[]]$Exclure = @()[% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER Exclure
+    Noms de comptes (sAMAccountName) à ne pas modifier, par exemple un compte de service
+    dont l'usage a été validé.
+[% endblock %]
+[% block corps %]
+$Filtre          = [= cfg.filtre | ps_str =]
+$Drapeau         = [= cfg.drapeau | ps =]
+$Operation       = [= cfg.operation | ps_str =]
+$AdminsSeulement = [= cfg.admins_seulement | default(false) | ps =]
+$ExclureSpn      = [= cfg.exclure_spn | default(false) | ps =]
+$EnctypesRetirer = [= cfg.enctypes_retirer | default(0) | ps =]
+$Libelle         = [= cfg.libelle | ps_str =]
+
+Write-ADRemedyTitre 'Recherche des comptes concernés dans l''annuaire'
+$comptes = @(Get-ADObject -LDAPFilter $Filtre -Properties userAccountControl, sAMAccountName, servicePrincipalName, 'msDS-SupportedEncryptionTypes' @script:ParamServeur)
+if ($AdminsSeulement) {
+    $admins = @{}
+    foreach ($m in (Get-ADRemedyMembrePrivilegie)) { $admins[[string]$m.DistinguishedName] = $true }
+    $comptes = @($comptes | Where-Object { $admins.ContainsKey([string]$_.DistinguishedName) })
+}
+Write-ADRemedyInfo "$($comptes.Count) compte(s) concerné(s) (rapport PingCastle : $($LignesSignalees.Count) signalé(s))."
+
+foreach ($c in $comptes) {
+    $nom = [string]$c.sAMAccountName
+    if ($Exclure -contains $nom) {
+        Write-ADRemedyLog -Cible $nom -Action $Libelle -Resultat 'Ignoré' -Message 'exclu par le paramètre -Exclure'
+        continue
+    }
+    if ($ExclureSpn -and @($c.servicePrincipalName).Count -gt 0 -and $null -ne @($c.servicePrincipalName)[0]) {
+        Write-ADRemedyLog -Cible $nom -Action $Libelle -Resultat 'Ignoré' -Message 'compte de service (SPN) : migrer vers un gMSA ou documenter une rotation manuelle'
+        continue
+    }
+    $uac = [int64]$c.userAccountControl
+    if ($Operation -eq 'ajouter') { $nouveau = $uac -bor $Drapeau } else { $nouveau = $uac -band (-bnot [int64]$Drapeau) }
+    $remplacer = @{}
+    if ($nouveau -ne $uac) { $remplacer['userAccountControl'] = [int]$nouveau }
+    if ($EnctypesRetirer -gt 0 -and $null -ne $c.'msDS-SupportedEncryptionTypes') {
+        $types = [int64]$c.'msDS-SupportedEncryptionTypes'
+        $nouveauxTypes = $types -band (-bnot [int64]$EnctypesRetirer)
+        # Sans type restant, on active AES128 + AES256 pour que le compte reste utilisable.
+        if ($nouveauxTypes -eq 0) { $nouveauxTypes = 24 }
+        if ($nouveauxTypes -ne $types) { $remplacer['msDS-SupportedEncryptionTypes'] = [int]$nouveauxTypes }
+    }
+    if ($remplacer.Count -eq 0) { continue }
+    Invoke-ADRemedyAttribut -DN ([string]$c.DistinguishedName) -Remplacer $remplacer -Action $Libelle -Cible $nom
+}
+if ($comptes.Count -eq 0) { Write-ADRemedyInfo 'Aucun compte concerné : rien à corriger.' }
+[% endblock %]

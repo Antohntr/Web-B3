@@ -1,0 +1,52 @@
+[% extends 'script.ps1.j2' %]
+[% block corps %]
+$Strategie = [= cfg.strategie | ps_str =]
+$foret = Get-ADForest @script:ParamServeur
+$rangs = @{ 'Windows2000' = 0; 'Windows2003Interim' = 1; 'Windows2003' = 2; 'Windows2008' = 3; 'Windows2008R2' = 4; 'Windows2012' = 5; 'Windows2012R2' = 6; 'Windows2016' = 7; 'Windows2025' = 10 }
+function Get-ADRemedyRangNiveau([string]$Mode) {
+    $cle = $Mode -replace '(Domain|Forest)$', ''
+    if ($rangs.ContainsKey($cle)) { return $rangs[$cle] }
+    return -1
+}
+$niveauForet = Get-ADRemedyRangNiveau ([string]$foret.ForestMode)
+$niveauDomaine = Get-ADRemedyRangNiveau ([string]$script:Domaine.DomainMode)
+Write-ADRemedyInfo ("Niveau fonctionnel : forêt {0} · domaine {1}" -f $foret.ForestMode, $script:Domaine.DomainMode)
+
+switch ($Strategie) {
+    'corbeille' {
+        Write-ADRemedyTitre 'Corbeille Active Directory'
+        $fonction = Get-ADOptionalFeature -Identity 'Recycle Bin Feature' @script:ParamServeur
+        if (@($fonction.EnabledScopes | Where-Object { $_ }).Count -gt 0) { Write-ADRemedyInfo 'La corbeille AD est déjà activée.' }
+        elseif ($niveauForet -lt 4) {
+            Write-ADRemedyConstat 'Forêt' 'corbeille désactivée et niveau fonctionnel inférieur à Windows Server 2008 R2'
+            Write-ADRemedyAlerte 'Élevez d''abord le niveau fonctionnel de la forêt (règles S-FunctionalLevel*).'
+        } else {
+            Write-ADRemedyConstat 'Forêt' 'corbeille AD désactivée'
+            $nomForet = [string]$foret.Name
+            $null = Invoke-ADRemedyAction -Cible $nomForet -Action 'Activer la corbeille Active Directory (définitif)' -TypeSauvegarde 'Irreversible' `
+                -Avant @{ Description = 'La corbeille AD ne peut pas être désactivée une fois activée.' } -Bloc {
+                Enable-ADOptionalFeature -Identity 'Recycle Bin Feature' -Scope ForestOrConfigurationSet -Target $nomForet -Confirm:$false -ErrorAction Stop @script:ParamServeur
+            }
+        }
+    }
+    'niveau' {
+        $Minimum = [= cfg.minimum | default(4) | ps =]
+        $NomMinimum = [= cfg.nom_minimum | default('') | ps_str =]
+        Write-ADRemedyTitre "Niveau fonctionnel attendu : $NomMinimum au minimum"
+        if ($niveauForet -lt $Minimum) { Write-ADRemedyConstat 'Forêt' "niveau $($foret.ForestMode)" }
+        if ($niveauDomaine -lt $Minimum) { Write-ADRemedyConstat 'Domaine' "niveau $($script:Domaine.DomainMode)" }
+        Write-ADRemedyTitre 'Contrôleurs de domaine (le niveau ne peut dépasser le plus ancien DC)'
+        $inventaire = @()
+        foreach ($dc in (Get-ADRemedyControleurDomaine)) {
+            $os = [string]$dc.OperatingSystem
+            $annee = $(if ($os -match '(2000|2003|2008 R2|2008|2012 R2|2012|2016|2019|2022|2025)') { $Matches[1] } else { '?' })
+            $bloquant = $annee -in @('2000', '2003', '2008', '2008 R2', '2012', '2012 R2') -and ($Minimum -gt (@{ '2000' = 0; '2003' = 2; '2008' = 3; '2008 R2' = 4; '2012' = 5; '2012 R2' = 6 }[$annee]))
+            if ($bloquant) { Write-ADRemedyConstat ([string]$dc.HostName) "$os : à remplacer avant d'élever le niveau" }
+            else { Write-ADRemedyInfo "$($dc.HostName) : $os" }
+            $inventaire += [pscustomobject]@{ ControleurDomaine = $dc.HostName; Systeme = $os; Bloquant = $bloquant }
+        }
+        Export-ADRemedyInventaire -Objets $inventaire -Nom 'controleurs_domaine'
+        Write-ADRemedyAlerte 'Élever le niveau est définitif : Set-ADDomainMode puis Set-ADForestMode, après remplacement des DC bloquants.'
+    }
+}
+[% endblock %]

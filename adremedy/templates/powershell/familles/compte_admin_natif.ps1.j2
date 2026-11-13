@@ -1,0 +1,13 @@
+[% extends 'script.ps1.j2' %]
+[% block corps %]
+Write-ADRemedyTitre 'Usage du compte Administrateur intégré'
+$admin = Get-ADUser -Identity "$script:DomaineSid-500" -Properties lastLogonTimestamp, pwdLastSet, userAccountControl, description, sAMAccountName @script:ParamServeur
+$derniere = Get-ADRemedyAgeJour $admin.lastLogonTimestamp
+$mdp = Get-ADRemedyAgeJour $admin.pwdLastSet
+Write-ADRemedyConstat ([string]$admin.sAMAccountName) ("dernière connexion il y a {0} jour(s), mot de passe changé il y a {1} jour(s), actif : {2}" -f $derniere, $mdp, ((([int64]$admin.userAccountControl) -band 2) -eq 0))
+if ($null -ne $derniere -and $derniere -lt 30) {
+    Write-ADRemedyAlerte 'Le compte a été utilisé ce mois-ci : identifiez les usages (journaux 4624 des DC) et migrez-les vers des comptes nominatifs.'
+}
+Export-ADRemedyInventaire -Nom 'administrateur_integre' -Objets @([pscustomobject]@{
+    Compte = $admin.sAMAccountName; DerniereConnexionJours = $derniere; MotDePasseJours = $mdp; Description = $admin.description })
+[% endblock %]

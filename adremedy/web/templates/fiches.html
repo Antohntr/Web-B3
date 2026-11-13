@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% import '_macros.html' as m with context %}
+{% block titre %}Fiches de remédiation{% endblock %}
+{% block contenu %}
+<h1 class="titre-page">Les {{ total }} fiches de remédiation</h1>
+<p class="intro__texte">Une fiche par règle PingCastle : danger, étapes, précautions, vérification et script PowerShell générique (sans rapport, il détecte lui-même les objets concernés).</p>
+
+<form class="filtres" method="get" action="{{ url_for('site.fiches') }}" role="search">
+  <label>Rechercher <input type="search" name="q" value="{{ filtres.q }}" placeholder="ex. krbtgt, A-LAPS…"></label>
+  <label>Catégorie
+    <select name="categorie">
+      <option value="">Toutes</option>
+      {% for c in ['StaleObjects', 'PrivilegedAccounts', 'Trusts', 'Anomalies'] %}<option value="{{ c }}"{% if filtres.categorie == c %} selected{% endif %}>{{ CATEGORIES[c] }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Gravité
+    <select name="gravite">
+      <option value="">Toutes</option>
+      {% for g in GRAVITES %}<option value="{{ g }}"{% if filtres.gravite == g %} selected{% endif %}>{{ LABELS[g] }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Mode
+    <select name="mode">
+      <option value="">Tous</option>
+      {% for mo in MODES %}<option value="{{ mo }}"{% if filtres.mode == mo %} selected{% endif %}>{{ LABELS[mo] }}</option>{% endfor %}
+    </select>
+  </label>
+  <button class="bouton bouton--secondaire" type="submit">Filtrer</button>
+  {% if filtres.q or filtres.categorie or filtres.gravite or filtres.mode %}<a href="{{ url_for('site.fiches') }}">Réinitialiser</a>{% endif %}
+</form>
+<p class="discret" aria-live="polite">{{ liste|length }} fiche{{ 's' if liste|length > 1 }} affichée{{ 's' if liste|length > 1 }}.</p>
+
+<div class="tableau-defilant">
+<table class="tableau tableau--fiches">
+  <thead><tr><th scope="col">Règle</th><th scope="col">Titre</th><th scope="col">Catégorie</th><th scope="col">Gravité</th><th scope="col">Impact</th><th scope="col">Mode</th></tr></thead>
+  <tbody>
+  {% for x in liste %}
+    <tr>
+      <td class="mono"><a href="{{ url_for('site.fiche', risk_id=x.risk_id) }}">{{ x.risk_id }}</a></td>
+      <td>{{ x.fiche.titre }}</td>
+      <td>{{ CATEGORIES.get(x.categorie, x.categorie) }}</td>
+      <td>{{ m.badge_gravite(x.fiche.gravite) }}</td>
+      <td>{{ LABELS[x.fiche.impact] }}</td>
+      <td>{{ m.badge_mode(x.fiche.mode) }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6">Aucune fiche ne correspond à ces critères.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

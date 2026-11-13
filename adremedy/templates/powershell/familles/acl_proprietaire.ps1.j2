@@ -1,0 +1,13 @@
+[% extends 'script.ps1.j2' %]
+[% block corps %]
+Write-ADRemedyTitre 'Propriétaires des objets des contrôleurs de domaine'
+$legitimes = @("$script:DomaineSid-512", "$script:DomaineSid-519", 'S-1-5-32-544')
+foreach ($dc in (Get-ADRemedyControleurDomaine)) {
+    $dn = [string]$dc.ComputerObjectDN
+    $sddl = Get-ADRemedySddlAd $dn
+    $proprietaire = (ConvertFrom-ADRemedySddl $sddl).Proprietaire
+    if ($legitimes -contains $proprietaire) { Write-ADRemedyInfo "$($dc.Name) : propriétaire correct."; continue }
+    Write-ADRemedyConstat ([string]$dc.Name) "propriétaire actuel : $proprietaire (il peut modifier les permissions du DC)"
+    Invoke-ADRemedySddlAd -DN $dn -NouveauSddl ($sddl -replace '^O:[^:]+?(?=G:|D:)', 'O:DA') -Action 'Rendre la propriété à Admins du domaine'
+}
+[% endblock %]

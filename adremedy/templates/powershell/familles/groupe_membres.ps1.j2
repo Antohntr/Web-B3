@@ -1,0 +1,91 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string[]]$Exclure = @()[% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER Exclure
+    Noms (sAMAccountName ou SID) des membres à ne pas toucher.
+[% endblock %]
+[% block corps %]
+$Groupes    = [= cfg.groupes | default([]) | list | ps =]       # SID ; {domaine} = SID du domaine
+$NomGroupe  = [= cfg.nom_groupe | default('') | ps_str =]
+$Operation  = [= cfg.operation | ps_str =]                      # retirer | vider | ajouter
+$SidsCibles = [= cfg.sids_retirer | default([]) | list | ps =]  # retirer seulement ces SID
+$SidsGarder = [= cfg.sids_garder | default([]) | list | ps =]   # vider sauf ces SID
+$Selection  = [= cfg.selection | default('') | ps_str =]
+
+function Resolve-ADRemedyModele([string]$Texte) { return $Texte.Replace('{domaine}', $script:DomaineSid) }
+
+$listeGroupes = @()
+foreach ($sid in $Groupes) {
+    try { $listeGroupes += Get-ADGroup -Identity (Resolve-ADRemedyModele $sid) -Properties member, objectSid @script:ParamServeur }
+    catch { Write-ADRemedyInfo "Groupe $sid absent de ce domaine." }
+}
+if ($NomGroupe) {
+    try { $listeGroupes += Get-ADGroup -Identity $NomGroupe -Properties member, objectSid @script:ParamServeur }
+    catch { Write-ADRemedyInfo "Groupe $NomGroupe absent de ce domaine : rien à corriger." }
+}
+$cibles = @($SidsCibles | ForEach-Object { Resolve-ADRemedyModele $_ })
+$garder = @($SidsGarder | ForEach-Object { Resolve-ADRemedyModele $_ })
+
+foreach ($groupe in $listeGroupes) {
+    $nomG = [string]$groupe.Name
+    $dnG = [string]$groupe.DistinguishedName
+    Write-ADRemedyTitre "Groupe « $nomG »"
+    $membres = @($groupe.member | Where-Object { $_ })
+    Write-ADRemedyInfo "$($membres.Count) membre(s) direct(s)."
+
+    if ($Operation -eq 'ajouter') {
+        $aAjouter = @()
+        if ($Selection -eq 'admins_humains') {
+            # Comptes administrateurs humains : utilisateurs privilégiés, sans SPN, hors compte intégré (bris de glace).
+            foreach ($m in (Get-ADRemedyMembrePrivilegie)) {
+                if ($m.objectClass -ne 'user') { continue }
+                $o = Get-ADObject -Identity ([string]$m.DistinguishedName) -Properties servicePrincipalName, objectSid, sAMAccountName, userAccountControl @script:ParamServeur
+                if ((Get-ADRemedyRid (Get-ADRemedySidTexte $o.objectSid)) -eq '500') { continue }
+                if ((([int64]$o.userAccountControl) -band 2) -ne 0) { continue }
+                if (@($o.servicePrincipalName).Count -gt 0 -and $null -ne @($o.servicePrincipalName)[0]) {
+                    Write-ADRemedyLog -Cible ([string]$o.sAMAccountName) -Action "Ajouter à $nomG" -Resultat 'Ignoré' -Message 'compte de service : ne jamais le placer dans ce groupe'
+                    continue
+                }
+                $aAjouter += [string]$o.DistinguishedName
+            }
+        } else {
+            foreach ($sid in $cibles) {
+                try { $aAjouter += [string](Get-ADObject -LDAPFilter "(objectSid=$sid)" @script:ParamServeur | Select-Object -First 1).DistinguishedName } catch { Write-Verbose "Absent : $sid" }
+            }
+        }
+        foreach ($dn in ($aAjouter | Where-Object { $_ } | Select-Object -Unique)) {
+            if ($membres -contains $dn) { continue }
+            $nom = ($dn -split ',')[0] -replace '^CN=', ''
+            if ($Exclure -contains $nom) { Write-ADRemedyLog -Cible $nom -Action "Ajouter à $nomG" -Resultat 'Ignoré' -Message 'exclu'; continue }
+            Invoke-ADRemedyMembre -Groupe $dnG -Membre $dn -Operation 'Ajoute' -Libelle $nomG
+        }
+        continue
+    }
+
+    foreach ($dn in $membres) {
+        $o = Get-ADObject -Identity $dn -Properties objectSid, sAMAccountName, lastLogonTimestamp, userAccountControl @script:ParamServeur
+        $sid = Get-ADRemedySidTexte $o.objectSid
+        $nom = $(if ($o.sAMAccountName) { [string]$o.sAMAccountName } else { $sid })
+        $retirer = $false
+        switch ($Operation) {
+            'retirer' { $retirer = ($cibles -contains $sid) }
+            'vider'   { $retirer = ($garder -notcontains $sid) }
+            'retirer_inactifs' {
+                $jours = Get-ADRemedyAgeJour $o.lastLogonTimestamp
+                $retirer = ($o.ObjectClass -eq 'user' -and ($null -eq $jours -or $jours -gt [= cfg.jours | default(90) | ps =]) -and (Get-ADRemedyRid $sid) -ne '500')
+            }
+            'retirer_mdp_permanent' {
+                $retirer = ($o.ObjectClass -eq 'user' -and ((([int64]$o.userAccountControl) -band 65536) -ne 0) -and (Get-ADRemedyRid $sid) -ne '500')
+            }
+        }
+        if (-not $retirer) { continue }
+        if ($Exclure -contains $nom -or $Exclure -contains $sid) { Write-ADRemedyLog -Cible $nom -Action "Retirer de $nomG" -Resultat 'Ignoré' -Message 'exclu'; continue }
+        Invoke-ADRemedyMembre -Groupe $dnG -Membre $dn -Operation 'Retire' -Libelle $nomG
+    }
+}
+[% if cfg.redemarrage | default(false) %]
+Write-ADRemedyAlerte 'La modification de ce groupe n''est prise en compte qu''après le redémarrage des contrôleurs de domaine (ou l''expiration des jetons).'
+[% endif %]
+[% endblock %]

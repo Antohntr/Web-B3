@@ -1,0 +1,81 @@
+# Prérequis techniques des scripts de remédiation, par famille.
+#
+# Source unique utilisée par :
+#   - la documentation (docs/guides/installation.md) ;
+#   - le script de vérification scripts/Test-PrerequisAD.ps1 ;
+#   - le générateur de scripts (jalon 3) pour écrire les lignes « #Requires ».
+# Un test vérifie que chaque famille utilisée dans data/remediation/ est décrite ici.
+
+composants:
+  ActiveDirectory:
+    description: Module PowerShell Active Directory (Get-ADUser, Set-ADObject…) + outils repadmin, dcdiag, netdom
+    client: Rsat.ActiveDirectory.DS-LDS.Tools~~~~0.0.1.0
+    serveur: RSAT-AD-PowerShell, RSAT-ADDS-Tools
+  GroupPolicy:
+    description: Module PowerShell et console de gestion des stratégies de groupe (GPMC)
+    client: Rsat.GroupPolicy.Management.Tools~~~~0.0.1.0
+    serveur: GPMC
+  DnsServer:
+    description: Module PowerShell de gestion des serveurs DNS
+    client: Rsat.Dns.Tools~~~~0.0.1.0
+    serveur: RSAT-DNS-Server
+  CertificateServices:
+    description: Consoles de l'autorité de certification (certsrv.msc, certtmpl.msc)
+    client: Rsat.CertificateServices.Tools~~~~0.0.1.0
+    serveur: RSAT-ADCS-Mgmt
+  LAPS:
+    description: Module Windows LAPS (intégré à Windows 10/11 et Server 2019+ depuis la mise à jour d'avril 2023)
+    client: intégré à Windows (mise à jour cumulative d'avril 2023 ou plus récente)
+    serveur: intégré à Windows (mise à jour cumulative d'avril 2023 ou plus récente)
+
+droits:
+  lecture: Utilisateur du domaine (lecture seule, aucune modification)
+  domaine: Membre de « Admins du domaine » (Domain Admins)
+  foret: Membre de « Administrateurs de l'entreprise » (Enterprise Admins)
+
+# lieu : poste_admin = poste d'administration joint au domaine
+#        dc          = action à distance sur les contrôleurs de domaine (WinRM)
+#        serveur     = action sur un serveur précis (autorité de certification, WSUS…)
+familles:
+  acl:                  {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  acl_fichier:          {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  acl_gpo:              {modules: [ActiveDirectory, GroupPolicy], droits: domaine, lieu: poste_admin}
+  acl_proprietaire:     {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  compte_admin_natif:   {modules: [ActiveDirectory], droits: lecture, lieu: poste_admin}
+  compte_attribut:      {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  compte_desactivation: {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  compte_enctypes:      {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  compte_mdp_reset:     {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  compte_spn:           {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  compte_uac:           {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  comptes_inactifs:     {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  dc_maintenance:       {modules: [ActiveDirectory], droits: domaine, lieu: dc}
+  dc_registre:          {modules: [ActiveDirectory, GroupPolicy], droits: domaine, lieu: dc}
+  delegation:           {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  dns_zone:             {modules: [ActiveDirectory, DnsServer], droits: domaine, lieu: dc}
+  domaine_attribut:     {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  dsheuristics:         {modules: [ActiveDirectory], droits: foret, lieu: poste_admin}
+  foret:                {modules: [ActiveDirectory], droits: foret, lieu: poste_admin}
+  gpo_audit:            {modules: [ActiveDirectory, GroupPolicy], droits: domaine, lieu: poste_admin}
+  gpo_droits:           {modules: [ActiveDirectory, GroupPolicy], droits: domaine, lieu: poste_admin}
+  gpo_groupes_locaux:   {modules: [ActiveDirectory, GroupPolicy], droits: domaine, lieu: poste_admin}
+  gpo_parametre:        {modules: [ActiveDirectory, GroupPolicy], droits: domaine, lieu: poste_admin}
+  gpo_pare_feu:         {modules: [ActiveDirectory, GroupPolicy], droits: domaine, lieu: poste_admin}
+  gpo_preferences:      {modules: [ActiveDirectory, GroupPolicy], droits: domaine, lieu: poste_admin}
+  gpo_preferences_mdp:  {modules: [ActiveDirectory, GroupPolicy], droits: domaine, lieu: poste_admin}
+  gpo_registre:         {modules: [ActiveDirectory, GroupPolicy], droits: domaine, lieu: poste_admin}
+  groupe_membres:       {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  groupe_revue:         {modules: [ActiveDirectory], droits: lecture, lieu: poste_admin}
+  info:                 {modules: [ActiveDirectory], droits: lecture, lieu: poste_admin}
+  krbtgt:               {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  laps:                 {modules: [ActiveDirectory, GroupPolicy, LAPS], droits: domaine, lieu: poste_admin}
+  os_obsolete:          {modules: [ActiveDirectory], droits: lecture, lieu: poste_admin}
+  ou_protection:        {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  pki:                  {modules: [ActiveDirectory, CertificateServices], droits: foret, lieu: serveur}
+  pki_certificat_gpo:   {modules: [ActiveDirectory, GroupPolicy], droits: domaine, lieu: poste_admin}
+  politique_mdp:        {modules: [ActiveDirectory, GroupPolicy], droits: domaine, lieu: poste_admin}
+  rodc:                 {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  serveur_registre:     {modules: [ActiveDirectory], droits: domaine, lieu: serveur}
+  service_dc:           {modules: [ActiveDirectory, GroupPolicy], droits: domaine, lieu: dc}
+  sidhistory:           {modules: [ActiveDirectory], droits: domaine, lieu: poste_admin}
+  trust:                {modules: [ActiveDirectory], droits: foret, lieu: poste_admin}

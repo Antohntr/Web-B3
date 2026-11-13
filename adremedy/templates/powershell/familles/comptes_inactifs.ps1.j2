@@ -1,0 +1,48 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [int]$JoursInactivite = [= cfg.jours | ps =],
+    [string[]]$Exclure = @()[% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER JoursInactivite
+    Nombre de jours sans connexion au-delà duquel un compte est considéré comme inactif.
+
+.PARAMETER Exclure
+    Noms de comptes (sAMAccountName) à ne jamais désactiver (congé longue durée, PC de secours…).
+[% endblock %]
+[% block corps %]
+$TypeObjet = [= cfg.type | ps_str =]
+$limite = Get-ADRemedyFileTime $JoursInactivite
+if ($TypeObjet -eq 'utilisateur') {
+    $filtre = "(&(objectCategory=person)(objectClass=user)(!(userAccountControl:1.2.840.113556.1.4.803:=2))(|(lastLogonTimestamp<=$limite)(!(lastLogonTimestamp=*))))"
+} else {
+    $filtre = "(&(objectCategory=computer)(!(userAccountControl:1.2.840.113556.1.4.803:=2))(!(userAccountControl:1.2.840.113556.1.4.803:=8192))(|(lastLogonTimestamp<=$limite)(!(lastLogonTimestamp=*))))"
+}
+Write-ADRemedyTitre "Comptes sans connexion depuis plus de $JoursInactivite jours"
+$comptes = @(Get-ADObject -LDAPFilter $filtre -Properties lastLogonTimestamp, whenCreated, userAccountControl, sAMAccountName, objectSid, servicePrincipalName, description @script:ParamServeur)
+$inventaire = @()
+foreach ($c in $comptes) {
+    $nom = [string]$c.sAMAccountName
+    $rid = Get-ADRemedyRid (Get-ADRemedySidTexte $c.objectSid)
+    $jours = Get-ADRemedyAgeJour $c.lastLogonTimestamp
+    if ($null -eq $jours -and $c.whenCreated -and ([datetime]$c.whenCreated) -gt (Get-Date).AddDays(-$JoursInactivite)) { continue }  # compte récent jamais utilisé
+    $inventaire += [pscustomobject]@{ Compte = $nom; DerniereConnexionJours = $jours; DN = $c.DistinguishedName }
+    if ($rid -in @('500', '501', '502')) {
+        Write-ADRemedyLog -Cible $nom -Action 'Désactiver' -Resultat 'Ignoré' -Message 'compte intégré, traité par une règle dédiée'
+        continue
+    }
+    if ($Exclure -contains $nom) { Write-ADRemedyLog -Cible $nom -Action 'Désactiver' -Resultat 'Ignoré' -Message 'exclu'; continue }
+    if ($TypeObjet -eq 'utilisateur' -and @($c.servicePrincipalName).Count -gt 0 -and $null -ne @($c.servicePrincipalName)[0]) {
+        Write-ADRemedyLog -Cible $nom -Action 'Désactiver' -Resultat 'Ignoré' -Message 'compte de service (SPN) : vérifier avec le propriétaire de l''application'
+        continue
+    }
+    $libelle = $(if ($null -eq $jours) { 'jamais connecté' } else { "inactif depuis $jours jours" })
+    $note = "Désactivé par ADRemedy le $(Get-Date -Format 'dd/MM/yyyy') ($libelle)"
+    Invoke-ADRemedyAttribut -DN ([string]$c.DistinguishedName) -Remplacer @{ userAccountControl = [int](([int64]$c.userAccountControl) -bor 2); description = $note } -Action "Désactiver ($libelle)" -Cible $nom
+}
+Write-ADRemedyInfo "$($inventaire.Count) compte(s) inactif(s)."
+Export-ADRemedyInventaire -Objets $inventaire -Nom 'comptes_inactifs'
+if ($inventaire.Count -gt 0) {
+    Write-ADRemedyAlerte 'Les comptes sont DÉSACTIVÉS, pas supprimés : supprimez-les après une période d''observation (30 jours conseillés) et validation RH.'
+}
+[% endblock %]

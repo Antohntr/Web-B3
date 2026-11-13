@@ -1,0 +1,28 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string[]]$Exclure = @()[% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER Exclure
+    Comptes (sAMAccountName) à ne pas modifier : application qui ne gère pas AES.
+[% endblock %]
+[% block corps %]
+Write-ADRemedyTitre 'Comptes de service sans chiffrement Kerberos AES'
+# Comptes portant un SPN (donc utilisés par un service) sans les bits AES128 (0x08) et AES256 (0x10).
+$comptes = @(Get-ADObject -LDAPFilter '(&(objectCategory=person)(objectClass=user)(servicePrincipalName=*)(!(msDS-SupportedEncryptionTypes:1.2.840.113556.1.4.803:=24)))' `
+    -Properties 'msDS-SupportedEncryptionTypes', sAMAccountName, servicePrincipalName @script:ParamServeur)
+Write-ADRemedyInfo "$($comptes.Count) compte(s) de service concerné(s)."
+foreach ($c in $comptes) {
+    $nom = [string]$c.sAMAccountName
+    if ($Exclure -contains $nom) { Write-ADRemedyLog -Cible $nom -Action 'Activer AES' -Resultat 'Ignoré' -Message 'exclu'; continue }
+    $types = 0
+    if ($null -ne $c.'msDS-SupportedEncryptionTypes') { $types = [int64]$c.'msDS-SupportedEncryptionTypes' }
+    # Transition en douceur : on AJOUTE AES128 + AES256 sans retirer RC4 (0x04) s'il est présent.
+    $nouveau = $types -bor 24
+    if ($types -eq 0) { $nouveau = 28 }
+    Invoke-ADRemedyAttribut -DN ([string]$c.DistinguishedName) -Remplacer @{ 'msDS-SupportedEncryptionTypes' = [int]$nouveau } -Action "Activer AES128/AES256 (types $types -> $nouveau)" -Cible $nom
+}
+if ($comptes.Count -gt 0) {
+    Write-ADRemedyAlerte 'Les clés AES n''existent qu''après le PROCHAIN changement de mot de passe de chaque compte : planifiez-le.'
+}
+[% endblock %]

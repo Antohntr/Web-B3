@@ -1,0 +1,162 @@
+# Base de connaissances de remédiation — catégorie « Relations d'approbation » (T-* et S-Domain$$$)
+# Les champs sont décrits en tête de anomalies.yaml.
+
+S-Domain$$$:
+  titre: Groupe d'audit de migration (DOMAINE$$$) présent
+  danger: Ce groupe active la création de SIDHistory, utilisée lors des migrations… et par les attaquants pour se donner des droits cachés.
+  gravite: moyenne
+  impact: faible
+  effort: faible
+  famille: info
+  mode: manuel
+  actions:
+    - Si aucune migration n'est en cours, supprimer le groupe (requête (sAMAccountName=*$$$)).
+  verification: Get-ADGroup -LDAPFilter "(sAMAccountName=*$$$)" ne renvoie rien.
+
+T-AlgsAES:
+  titre: Chiffrement AES non activé sur une relation d'approbation
+  danger: Les tickets inter-domaines utilisent RC4, plus faible ; Microsoft retire progressivement RC4.
+  gravite: faible
+  impact: modere
+  effort: faible
+  famille: trust
+  mode: assiste
+  actions:
+    - Activer AES en conservant RC4 pendant la transition (ksetup /setenctypeattr <trust> RC4-HMAC-MD5 AES128-CTS-HMAC-SHA1-96 AES256-CTS-HMAC-SHA1-96).
+  precautions:
+    - 'Cocher seulement « supporte AES » désactive RC4 : risque de coupure si l''autre domaine n''est pas prêt.'
+  verification: msDS-SupportedEncryptionTypes de l'objet trust contient AES.
+
+T-AzureADSSO:
+  titre: Mot de passe du compte AZUREADSSOACC (SSO Entra ID) jamais renouvelé
+  danger: Avec ce secret, un attaquant peut forger des tickets Kerberos pour se connecter au cloud Microsoft au nom de n'importe quel utilisateur.
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: trust
+  mode: manuel
+  actions:
+    - Renouveler la clé de déchiffrement Kerberos du SSO transparent (Update-AzureADSSOForest) depuis le serveur Entra Connect.
+    - Planifier ce renouvellement tous les 30 jours.
+  verification: pwdLastSet de AZUREADSSOACC a moins de 30 jours.
+
+T-Downlevel:
+  titre: Relation d'approbation compatible NT4
+  danger: Une approbation au format NT4 n'a pas les protections modernes et utilise des protocoles faibles.
+  gravite: haute
+  impact: eleve
+  effort: moyen
+  famille: trust
+  mode: manuel
+  actions:
+    - Si le domaine distant n'est pas un NT4, supprimer et recréer l'approbation au format moderne.
+  precautions:
+    - Coordination obligatoire avec l'administrateur du domaine distant ; coupure temporaire des accès inter-domaines.
+  verification: Get-ADTrust ne liste plus d'approbation de type Downlevel.
+
+T-FileDeployedOutOfDomain:
+  titre: Fichiers déployés par GPO stockés dans un domaine approuvé
+  danger: Si l'autre domaine est compromis, l'attaquant modifie le fichier et prend le contrôle de vos machines.
+  gravite: haute
+  impact: modere
+  effort: faible
+  famille: info
+  mode: manuel
+  actions:
+    - Copier les fichiers sur un partage du domaine et mettre à jour la GPO.
+  verification: Plus aucun chemin de déploiement ne pointe vers un autre domaine.
+
+T-Inactive:
+  titre: Relation d'approbation inactive
+  danger: Une approbation vers un domaine disparu reste une porte dérobée potentielle (son secret permet de forger des tickets).
+  gravite: haute
+  impact: faible
+  effort: faible
+  famille: trust
+  mode: assiste
+  actions:
+    - Vérifier que le domaine distant n'existe plus (ou n'est plus joignable volontairement).
+    - Supprimer l'approbation (Remove-ADTrust / netdom trust /remove).
+  verification: Get-ADTrust ne liste plus le domaine concerné.
+
+T-SIDFiltering:
+  titre: Filtrage des SID désactivé sur une relation d'approbation
+  danger: >-
+    Sans filtrage des SID, un administrateur (ou un attaquant) du domaine approuvé peut se donner
+    les droits d'administrateur de votre domaine. La compromission est immédiate.
+  gravite: critique
+  impact: modere
+  effort: faible
+  famille: trust
+  mode: assiste
+  actions:
+    - Terminer les migrations en cours.
+    - Activer la quarantaine (domaine) ou le filtrage des SID (forêt) avec netdom.
+  precautions:
+    - Les comptes migrés qui dépendent encore du SIDHistory perdront leurs accès inter-domaines.
+  verification: netdom trust <domaine> /domain:<distant> /quarantine renvoie « SID filtering is enabled ».
+
+T-SIDHistoryDangerous:
+  titre: SID dangereux stockés dans un SIDHistory
+  danger: 'Un compte porte dans son SIDHistory le SID d''un groupe d''administration : il est admin sans apparaître dans le groupe.'
+  gravite: critique
+  impact: faible
+  effort: faible
+  famille: sidhistory
+  mode: assiste
+  actions:
+    - Investiguer immédiatement (indicateur fort de compromission).
+    - Supprimer la valeur SIDHistory dangereuse des objets listés.
+  verification: Plus aucun objet avec un SID privilégié dans sIDHistory.
+
+T-SIDHistorySameDomain:
+  titre: SIDHistory pointant vers un compte du même domaine
+  danger: Cas quasi impossible légitimement - c'est généralement une porte dérobée posée par un attaquant.
+  gravite: critique
+  impact: faible
+  effort: faible
+  famille: sidhistory
+  mode: assiste
+  actions:
+    - Traiter comme un incident de sécurité - investiguer, puis supprimer la valeur SIDHistory.
+  verification: Plus aucun SIDHistory contenant le SID du domaine local.
+
+T-SIDHistoryUnknownDomain:
+  titre: SIDHistory provenant d'un domaine qui n'existe plus
+  danger: Des comptes migrés gardent des droits d'un ancien domaine ; ils peuvent être réutilisés de façon malveillante.
+  gravite: moyenne
+  impact: modere
+  effort: moyen
+  famille: sidhistory
+  mode: assiste
+  actions:
+    - Réécrire les permissions avec les nouveaux SID puis supprimer le SIDHistory.
+  precautions:
+    - Suppression irréversible ; des accès anciens peuvent être perdus.
+  verification: Plus aucun SIDHistory issu de domaines inconnus.
+
+T-ScriptOutOfDomain:
+  titre: Scripts de connexion stockés dans un domaine approuvé
+  danger: Si l'autre domaine est compromis, l'attaquant modifie le script exécuté par vos utilisateurs à la connexion.
+  gravite: haute
+  impact: modere
+  effort: faible
+  famille: info
+  mode: manuel
+  actions:
+    - Copier les scripts dans le NETLOGON du domaine et mettre à jour les comptes / GPO.
+  verification: Plus aucun script de connexion pointant vers un autre domaine.
+
+T-TGTDelegation:
+  titre: Délégation de TGT autorisée sur une approbation de forêt
+  danger: Une forêt approuvée compromise peut récupérer des tickets de vos administrateurs et prendre le contrôle de votre forêt.
+  gravite: haute
+  impact: modere
+  effort: faible
+  famille: trust
+  mode: assiste
+  actions:
+    - Désactiver la délégation de TGT (netdom trust ... /EnableTGTDelegation:No).
+  precautions:
+    - Les applications utilisant la délégation non contrainte à travers la forêt cesseront de fonctionner.
+  verification: L'attribut trustAttributes de l'approbation contient 0x200 (CROSS_ORGANIZATION_NO_TGT_DELEGATION).

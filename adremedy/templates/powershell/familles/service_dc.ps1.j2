@@ -1,0 +1,36 @@
+[% extends 'script.ps1.j2' %]
+[% block parametres %],
+    [string]$NomGpo = [= ('ADRemedy - ' ~ risk_id) | ps_str =][% endblock %]
+[% block aide_parametres %]
+
+.PARAMETER NomGpo
+    Nom de la GPO dédiée qui maintient le service désactivé sur les contrôleurs de domaine.
+[% endblock %]
+[% block corps %]
+$Service = [= cfg.service | ps_str =]
+
+Write-ADRemedyTitre "Service « $Service » sur les contrôleurs de domaine"
+foreach ($dc in (Get-ADRemedyControleurDomaine)) {
+    $hote = [string]$dc.HostName
+    $etat = Invoke-ADRemedyDistant -Ordinateur $hote -Bloc { param($n) Get-Service -Name $n -ErrorAction SilentlyContinue | Select-Object Name, StartType, Status } -Arguments @($Service)
+    if (-not $etat) { Write-ADRemedyInfo "$hote : service absent ou injoignable."; continue }
+    Write-ADRemedyConstat $hote ("démarrage : {0}, état : {1}" -f $etat.StartType, $etat.Status)
+    if ([string]$etat.StartType -eq 'Disabled' -and [string]$etat.Status -eq 'Stopped') { continue }
+    $avant = @{ Ordinateur = $hote; Nom = $Service; TypeDemarrage = [string]$etat.StartType; Etat = [string]$etat.Status }
+    $null = Invoke-ADRemedyAction -Cible $hote -Action "Arrêter et désactiver $Service" -TypeSauvegarde 'Service' -Avant $avant -Bloc {
+        Invoke-Command -ComputerName $hote -ErrorAction Stop -ScriptBlock {
+            param($n)
+            Stop-Service -Name $n -Force
+            Set-Service -Name $n -StartupType Disabled
+        } -ArgumentList $Service
+    }
+}
+
+Write-ADRemedyTitre 'GPO maintenant le service désactivé'
+$gpo = Get-ADRemedyGpo -Nom $NomGpo
+Invoke-ADRemedyGpoRegistre -NomGpo $NomGpo -Gpo $gpo -Cle "HKLM\SYSTEM\CurrentControlSet\Services\$Service" -Nom 'Start' -Type 'DWord' -Valeur 4
+Invoke-ADRemedyGpoLien -NomGpo $NomGpo -Gpo $gpo -Cible 'DC' -Appliquee
+[% if cfg.alerte is defined %]
+Write-ADRemedyAlerte [= cfg.alerte | ps_str =]
+[% endif %]
+[% endblock %]
