@@ -1,0 +1,1765 @@
+# Explications détaillées des 187 règles PingCastle, affichées dans l'application,
+# l'export PDF et l'en-tête des scripts générés.
+#
+#   quoi         : ce que c'est (le constat en clair)
+#   exploitation : comment un attaquant l'exploite (techniques et outils réels)
+#   consequence  : ce qu'il obtient
+#
+# Un test vérifie que chaque fiche de data/remediation/ a son explication complète.
+
+
+A-AdminSDHolder:
+  quoi: >-
+    Des comptes ont gardé l'attribut adminCount=1, la marque des comptes administrateurs, alors qu'ils
+    ne sont plus dans aucun groupe privilégié. Leurs permissions ne sont plus héritées normalement.
+  exploitation: >-
+    Ce sont souvent d'anciens administrateurs oubliés, cibles faciles. C'est aussi une trace typique de
+    persistance : l'attaquant a été admin, puis s'est retiré des groupes en gardant des droits particuliers.
+  consequence: >-
+    Des comptes aux permissions anormales restent dans le domaine et peuvent servir de porte dérobée.
+
+A-AnonymousAuthorizedGPO:
+  quoi: >-
+    Une GPO assouplit les paramètres RestrictAnonymous / RestrictAnonymousSAM, qui limitent ce qu'un
+    visiteur anonyme peut lire.
+  exploitation: >-
+    Sans aucun compte, l'attaquant liste les utilisateurs, groupes et partages (enum4linux, rpcclient)
+    pour préparer une attaque par mot de passe (password spraying).
+  consequence: >-
+    Il obtient la liste des comptes à attaquer, première étape de presque toutes les intrusions.
+
+A-AuditDC:
+  quoi: >-
+    La stratégie d'audit des contrôleurs de domaine ne journalise pas les événements clés : connexions,
+    modifications de groupes, accès sensibles à l'annuaire.
+  exploitation: >-
+    L'attaquant mène ses actions (force brute, ajout dans les Admins du domaine, DCSync, création de
+    comptes) sans laisser de trace dans les journaux de sécurité.
+  consequence: >-
+    L'intrusion n'est ni détectée ni reconstituable après coup ; on ne sait pas ce qui a été touché.
+
+A-AuditPowershell:
+  quoi: >-
+    La journalisation des scripts PowerShell (Script Block Logging, Module Logging) n'est pas activée.
+  exploitation: >-
+    Les attaquants utilisent massivement PowerShell (PowerView, Invoke-Mimikatz, scripts en mémoire) ;
+    sans journalisation, leurs commandes ne laissent aucune trace.
+  consequence: >-
+    Les outils de détection (SIEM, EDR) et l'analyse après incident sont aveugles à une grande partie de l'attaque.
+
+A-BackupMetadata:
+  quoi: >-
+    La dernière sauvegarde de l'Active Directory est trop ancienne, ou n'a jamais été faite.
+  exploitation: >-
+    Pas d'attaque directe : un rançongiciel ou un attaquant qui détruit l'annuaire (suppression d'objets,
+    chiffrement des DC) le rend irrécupérable.
+  consequence: >-
+    Sans sauvegarde récente, il faut reconstruire le domaine de zéro : l'entreprise peut être arrêtée des semaines.
+
+A-BadSuccessor:
+  quoi: >-
+    Des utilisateurs non privilégiés peuvent créer des comptes de service délégués (dMSA), une
+    fonctionnalité de Windows Server 2025.
+  exploitation: >-
+    L'attaquant crée un dMSA et le déclare « successeur » d'un compte existant, par exemple un
+    administrateur : le DC lui donne alors les droits et les clés de ce compte (attaque BadSuccessor, 2025).
+  consequence: >-
+    Un simple droit de création d'objets dans une OU suffit à usurper n'importe quel compte, y compris
+    un administrateur du domaine.
+
+A-CertEnrollChannelBinding:
+  quoi: >-
+    Le service web d'inscription de certificats (AD CS) n'exige pas la protection étendue (« Extended
+    Protection for Authentication »).
+  exploitation: >-
+    L'attaquant force un DC à s'authentifier vers lui (PetitPotam) et relaie cette authentification vers
+    le service web (ntlmrelayx, attaque ESC8) pour obtenir un certificat au nom du DC.
+  consequence: >-
+    Avec ce certificat, il s'authentifie comme le DC et extrait tous les mots de passe du domaine.
+
+A-CertEnrollHttp:
+  quoi: >-
+    L'interface web d'inscription de certificats accepte les connexions en HTTP non chiffré.
+  exploitation: >-
+    Le HTTP permet de relayer facilement une authentification NTLM : l'attaquant force un DC à
+    s'authentifier (PetitPotam) et relaie vers ce service (ESC8).
+  consequence: >-
+    Il obtient un certificat au nom du DC, puis le contrôle du domaine.
+
+A-CertROCA:
+  quoi: >-
+    Un certificat a été généré par une puce (TPM ou carte à puce) touchée par la faille ROCA : sa clé
+    privée peut être recalculée à partir de la clé publique.
+  exploitation: >-
+    L'attaquant récupère le certificat public et calcule la clé privée correspondante.
+  consequence: >-
+    Il se fait passer pour le propriétaire du certificat (utilisateur, serveur ou service).
+
+A-CertTempAgent:
+  quoi: >-
+    Un modèle de certificat « agent d'inscription » est accessible à tous les utilisateurs.
+  exploitation: >-
+    L'attaquant obtient ce certificat d'agent, puis demande en son nom un certificat pour un administrateur
+    (attaque ESC3, avec Certify ou Certipy).
+  consequence: >-
+    Il s'authentifie comme l'administrateur choisi et prend le contrôle du domaine.
+
+A-CertTempAnyPurpose:
+  quoi: >-
+    Un modèle de certificat accessible aux utilisateurs a l'usage « tout usage », ou aucune restriction d'usage.
+  exploitation: >-
+    Le certificat obtenu peut servir à s'authentifier, à signer ou à agir comme agent d'inscription ;
+    l'attaquant s'en sert pour demander des certificats au nom d'autres comptes (ESC2).
+  consequence: >-
+    Usurpation d'autres utilisateurs, jusqu'aux administrateurs du domaine.
+
+A-CertTempAnyone:
+  quoi: >-
+    Un modèle de certificat peut être modifié par tous les utilisateurs.
+  exploitation: >-
+    L'attaquant modifie le modèle pour qu'il permette de choisir l'identité dans le certificat, puis demande
+    un certificat au nom d'un administrateur (ESC4, avec Certipy).
+  consequence: >-
+    Il devient administrateur du domaine, puis remet le modèle en état pour effacer ses traces.
+
+A-CertTempCustomSubject:
+  quoi: >-
+    Un modèle de certificat ouvert aux utilisateurs laisse le demandeur indiquer lui-même l'identité
+    (nom, UPN) inscrite dans le certificat.
+  exploitation: >-
+    L'attaquant demande un certificat en indiquant le nom d'un administrateur du domaine (ESC1, avec
+    Certify ou Certipy), puis s'authentifie avec (PKINIT).
+  consequence: >-
+    Il devient administrateur du domaine en quelques minutes, et le certificat reste valable même si le
+    mot de passe change.
+
+A-CertTempNoSecurity:
+  quoi: >-
+    Un modèle de certificat n'inclut pas l'extension de sécurité qui lie le certificat au SID de son
+    propriétaire (drapeau CT_FLAG_NO_SECURITY_EXTENSION).
+  exploitation: >-
+    L'attaquant qui peut modifier l'UPN d'un compte lui donne temporairement celui d'un administrateur,
+    demande un certificat, puis remet l'UPN d'origine (ESC9).
+  consequence: >-
+    Le certificat permet de s'authentifier comme l'administrateur.
+
+A-CertWeakDSA:
+  quoi: >-
+    Un certificat de la PKI est signé avec l'algorithme DSA, obsolète et affaibli.
+  exploitation: >-
+    Avec des moyens importants, un attaquant peut fabriquer de faux certificats ou de fausses signatures
+    passant pour légitimes.
+  consequence: >-
+    La confiance accordée à ce certificat (authentification, signature) n'est plus garantie.
+
+A-CertWeakRsaComponent:
+  quoi: >-
+    Un certificat RSA utilise un exposant public trop petit.
+  exploitation: >-
+    Certaines attaques mathématiques sur la signature ou le chiffrement deviennent possibles.
+  consequence: >-
+    Un attaquant pourrait falsifier des signatures ou se faire passer pour le détenteur du certificat.
+
+A-DC-Coerce:
+  quoi: >-
+    Les contrôleurs de domaine exposent des interfaces RPC (MS-EFSR, MS-DFSNM, MS-FSRVP…) qui permettent
+    de les forcer à s'authentifier vers une autre machine.
+  exploitation: >-
+    Avec PetitPotam, DFSCoerce ou Coercer, l'attaquant force le DC à s'authentifier vers lui, puis relaie
+    cette authentification vers AD CS ou LDAP (ntlmrelayx).
+  consequence: >-
+    Il obtient un certificat ou des droits au nom du DC, puis le contrôle du domaine.
+
+A-DC-Spooler:
+  quoi: >-
+    Le service Spouleur d'impression est actif sur les contrôleurs de domaine, qui n'ont pourtant pas à imprimer.
+  exploitation: >-
+    Avec PrinterBug (SpoolSample), n'importe quel utilisateur force le DC à s'authentifier vers sa machine ;
+    le service a aussi connu des failles critiques comme PrintNightmare.
+  consequence: >-
+    Relais ou capture de l'authentification du DC, voire exécution de code sur le DC : prise du domaine.
+
+A-DC-WebClient:
+  quoi: >-
+    Le service WebClient (WebDAV) est actif sur les contrôleurs de domaine.
+  exploitation: >-
+    Il permet de forcer une authentification du DC en HTTP, qui contrairement à SMB se relaie facilement
+    vers LDAP ou AD CS (ntlmrelayx).
+  consequence: >-
+    L'attaquant agit au nom du DC, jusqu'à la prise de contrôle du domaine.
+
+A-DCLdapSign:
+  quoi: >-
+    Les contrôleurs de domaine n'exigent pas la signature des connexions LDAP.
+  exploitation: >-
+    L'attaquant capture ou force l'authentification d'une machine ou d'un utilisateur et la relaie vers
+    LDAP (ntlmrelayx) pour modifier l'annuaire à sa place.
+  consequence: >-
+    Il configure une délégation (RBCD), ajoute un compte dans un groupe ou se donne des droits :
+    élévation de privilèges, parfois jusqu'au domaine.
+
+A-DCLdapsChannelBinding:
+  quoi: >-
+    Les contrôleurs de domaine n'exigent pas la liaison de canal (channel binding) sur les connexions LDAPS.
+  exploitation: >-
+    L'attaquant relaie une authentification NTLM vers LDAPS ; sans channel binding, rien ne vérifie que
+    l'authentification appartient bien à cette connexion chiffrée.
+  consequence: >-
+    Il modifie l'annuaire au nom de la victime, comme avec LDAP non signé.
+
+A-DCLdapsProtocol:
+  quoi: >-
+    Les contrôleurs de domaine acceptent SSL 2.0 ou SSL 3.0 pour LDAPS, des protocoles cassés.
+  exploitation: >-
+    L'attaquant placé sur le réseau force l'usage de ces protocoles et déchiffre les échanges (attaques de type POODLE).
+  consequence: >-
+    Il lit les données échangées avec l'annuaire, mots de passe compris lors des changements de mot de passe.
+
+A-DCLdapsProtocolAdvanced:
+  quoi: >-
+    Les contrôleurs de domaine acceptent encore TLS 1.0 et TLS 1.1 pour LDAPS.
+  exploitation: >-
+    Ces versions sont dépréciées et affaiblies ; un attaquant peut tenter de forcer leur usage pour
+    affaiblir le chiffrement.
+  consequence: >-
+    Le risque immédiat est limité, mais ces protocoles ne doivent plus être utilisés et seront refusés
+    par les clients récents.
+
+A-DCRefuseComputerPwdChange:
+  quoi: >-
+    Une GPO demande aux contrôleurs de domaine de refuser le changement de mot de passe des comptes
+    ordinateurs (RefusePasswordChange).
+  exploitation: >-
+    Les mots de passe machine ne changent plus ; un secret volé une fois reste utilisable indéfiniment,
+    par exemple pour forger des tickets (Silver Ticket).
+  consequence: >-
+    Accès durable aux machines concernées pour un attaquant passé.
+
+A-DnsZoneAUCreateChild:
+  quoi: >-
+    Tous les utilisateurs authentifiés peuvent créer des enregistrements dans les zones DNS intégrées à
+    AD (réglage par défaut).
+  exploitation: >-
+    L'attaquant crée un enregistrement qui n'existe pas encore, comme « wpad » ou un joker « * »
+    (outil dnstool.py de krbrelayx), qui pointe vers sa machine.
+  consequence: >-
+    Il détourne du trafic, capture des authentifications et peut les relayer.
+
+A-DnsZoneTransfert:
+  quoi: >-
+    Les zones DNS peuvent être transférées vers n'importe quel serveur qui le demande.
+  exploitation: >-
+    L'attaquant récupère toute la zone en une commande (dig AXFR, nslookup).
+  consequence: >-
+    Il obtient la carte complète du réseau : noms et adresses de tous les serveurs, postes et services.
+
+A-DnsZoneUpdate1:
+  quoi: >-
+    Les zones DNS critiques du domaine acceptent les mises à jour non sécurisées, c'est-à-dire sans authentification.
+  exploitation: >-
+    Sans aucun compte, un appareil branché au réseau modifie ou crée des enregistrements, par exemple
+    pour remplacer l'adresse d'un serveur.
+  consequence: >-
+    Le trafic des utilisateurs est redirigé vers la machine de l'attaquant (vol d'identifiants, relais).
+
+A-DnsZoneUpdate2:
+  quoi: >-
+    Des zones DNS secondaires acceptent les mises à jour sans authentification.
+  exploitation: >-
+    Comme pour la zone principale, n'importe quel appareil peut créer ou modifier des enregistrements de ces zones.
+  consequence: >-
+    Détournement du trafic vers les services concernés et capture d'authentifications.
+
+A-DsHeuristicsAllowAnonNSPI:
+  quoi: >-
+    L'accès anonyme au protocole NSPI, qui sert au carnet d'adresses (Exchange, Outlook), est autorisé.
+  exploitation: >-
+    Sans compte, l'attaquant interroge le carnet d'adresses et récupère la liste des utilisateurs.
+  consequence: >-
+    Il prépare des attaques par mot de passe ou par hameçonnage ciblé sur des comptes réels.
+
+A-DsHeuristicsAnonymous:
+  quoi: >-
+    Le 7e caractère de l'attribut dSHeuristics est à 2 : les opérations LDAP anonymes sont autorisées
+    dans toute la forêt.
+  exploitation: >-
+    N'importe qui sur le réseau lit l'annuaire sans compte (ldapsearch, windapsearch) : utilisateurs,
+    groupes, machines, descriptions.
+  consequence: >-
+    Reconnaissance complète du domaine sans aucun identifiant, parfois avec des mots de passe laissés dans les descriptions.
+
+A-DsHeuristicsDoNotVerifyUniqueness:
+  quoi: >-
+    Le contrôle d'unicité des UPN et SPN est désactivé dans dSHeuristics : deux comptes peuvent porter
+    le même nom de connexion ou de service.
+  exploitation: >-
+    L'attaquant donne à un compte qu'il contrôle le même UPN ou SPN qu'un compte légitime ; Kerberos
+    peut alors confondre les deux.
+  consequence: >-
+    Usurpation d'identité et interception de tickets destinés à un autre compte.
+
+A-DsHeuristicsLDAPSecurity:
+  quoi: >-
+    Les protections de la CVE-2021-42291 ne sont pas activées dans dSHeuristics (28e et 29e caractères).
+  exploitation: >-
+    Un utilisateur qui crée un compte ordinateur peut modifier des attributs sensibles de cet objet
+    pour élever ses privilèges (famille d'attaques proche de noPac).
+  consequence: >-
+    Élévation de privilèges à partir d'un compte utilisateur ordinaire.
+
+A-Guest:
+  quoi: >-
+    Le compte Invité (Guest) du domaine est activé.
+  exploitation: >-
+    L'attaquant l'utilise pour se connecter sans identité réelle, souvent sans mot de passe, et lire les
+    partages ou l'annuaire accessibles à tous.
+  consequence: >-
+    Accès au domaine sans aucun identifiant légitime.
+
+A-HardenedPaths:
+  quoi: >-
+    Les chemins UNC renforcés (Hardened Paths) ne protègent pas les partages SYSVOL et NETLOGON, d'où les
+    postes téléchargent leurs GPO et scripts.
+  exploitation: >-
+    Un attaquant sur le réseau intercepte la connexion (attaque de l'homme du milieu) et sert de fausses
+    GPO aux postes (vulnérabilités MS15-011 / MS15-014).
+  consequence: >-
+    Exécution de code en SYSTEM sur les postes qui appliquent les stratégies.
+
+A-Krbtgt:
+  quoi: >-
+    Le mot de passe du compte krbtgt, qui signe tous les tickets Kerberos du domaine, n'a pas changé
+    depuis longtemps.
+  exploitation: >-
+    Un attaquant qui a volé ce secret une fois (DCSync) fabrique des « Golden Tickets » avec Mimikatz :
+    des tickets valides pour n'importe quel compte, avec n'importe quels droits.
+  consequence: >-
+    Il reste administrateur du domaine tant que le mot de passe de krbtgt n'est pas changé deux fois,
+    même après un nettoyage complet des comptes.
+
+A-LAPS-Joined-Computers:
+  quoi: >-
+    Les utilisateurs qui ont joint des ordinateurs au domaine en sont restés propriétaires et peuvent lire
+    le mot de passe administrateur local géré par LAPS.
+  exploitation: >-
+    L'attaquant qui contrôle un tel compte lit le mot de passe LAPS de ces machines (Get-LapsADPassword, LAPSDumper).
+  consequence: >-
+    Il devient administrateur local de ces machines et peut y voler les identifiants présents.
+
+A-LAPS-Not-Installed:
+  quoi: >-
+    LAPS n'est pas déployé : le mot de passe du compte administrateur local est souvent le même sur tous les postes.
+  exploitation: >-
+    L'attaquant récupère l'empreinte de ce mot de passe sur un seul poste (Mimikatz) et la réutilise
+    partout (pass-the-hash, avec CrackMapExec ou NetExec).
+  consequence: >-
+    Un seul poste compromis donne l'accès administrateur à tout le parc, puis aux sessions des
+    administrateurs du domaine.
+
+A-LDAPSigningDisabled:
+  quoi: >-
+    Une GPO désactive explicitement la signature LDAP côté client.
+  exploitation: >-
+    Les échanges des machines avec l'annuaire ne sont pas signés : un attaquant sur le réseau peut les
+    intercepter, les modifier ou les relayer.
+  consequence: >-
+    Modification de l'annuaire au nom des machines ou des utilisateurs concernés.
+
+A-LMHashAuthorized:
+  quoi: >-
+    Une GPO autorise le stockage de l'empreinte LM des mots de passe, un format des années 1980.
+  exploitation: >-
+    L'empreinte LM découpe le mot de passe en deux moitiés de 7 caractères en majuscules ; l'attaquant
+    qui récupère la base (DCSync, SAM) la casse en quelques secondes (tables arc-en-ciel, hashcat).
+  consequence: >-
+    Les mots de passe concernés sont quasiment stockés en clair.
+
+A-LimitBlankPasswordUse:
+  quoi: >-
+    Le paramètre qui interdit l'usage réseau des comptes locaux sans mot de passe est désactivé.
+  exploitation: >-
+    Un compte local au mot de passe vide devient utilisable à distance (partages, services) sans aucune authentification réelle.
+  consequence: >-
+    Accès à distance aux machines concernées sans identifiant.
+
+A-MD2IntermediateCert:
+  quoi: >-
+    Un certificat intermédiaire de la PKI est signé avec l'algorithme de hachage MD2, cassé.
+  exploitation: >-
+    Un attaquant peut fabriquer un faux certificat qui porte une signature valide de cette autorité intermédiaire.
+  consequence: >-
+    Il émet des certificats reconnus comme légitimes (sites, authentification, signature de code).
+
+A-MD2RootCert:
+  quoi: >-
+    Un certificat racine est signé avec MD2.
+  exploitation: >-
+    La signature d'une racine est peu exploitable puisqu'elle est déjà de confiance, mais c'est le signe
+    d'une PKI très ancienne aux pratiques dépassées.
+  consequence: >-
+    Risque limité, mais la PKI doit être modernisée et ce certificat remplacé.
+
+A-MD4IntermediateCert:
+  quoi: >-
+    Un certificat intermédiaire est signé avec MD4, un algorithme cassé.
+  exploitation: >-
+    Un attaquant peut fabriquer un faux certificat avec une signature valide de cette autorité.
+  consequence: >-
+    Émission de certificats frauduleux reconnus par vos machines.
+
+A-MD4RootCert:
+  quoi: >-
+    Un certificat racine est signé avec MD4.
+  exploitation: >-
+    Comme pour MD2, l'attaque directe est limitée pour une racine, mais l'algorithme est cassé.
+  consequence: >-
+    Le certificat doit être remplacé pour garder une PKI fiable.
+
+A-MD5IntermediateCert:
+  quoi: >-
+    Un certificat intermédiaire est signé avec MD5, qui permet des collisions pratiques.
+  exploitation: >-
+    Des attaquants ont déjà fabriqué de faux certificats par collision MD5 (logiciel espion Flame en 2012
+    pour signer de fausses mises à jour Windows).
+  consequence: >-
+    Émission de certificats frauduleux, y compris pour signer du code.
+
+A-MD5RootCert:
+  quoi: >-
+    Un certificat racine est signé avec MD5.
+  exploitation: >-
+    La signature d'une racine est peu exploitable, mais l'algorithme est cassé et signale une PKI vieillissante.
+  consequence: >-
+    Le certificat doit être remplacé lors du renouvellement de la PKI.
+
+A-MembershipEveryone:
+  quoi: >-
+    Une GPO ajoute « Tout le monde » ou « Utilisateurs authentifiés » dans un groupe local sensible
+    (Administrateurs, Utilisateurs du Bureau à distance…).
+  exploitation: >-
+    N'importe quel compte du domaine se connecte aux machines visées avec ces droits, par exemple en
+    administrateur local.
+  consequence: >-
+    Vol des identifiants présents sur ces machines et propagation dans le réseau.
+
+A-MinPwdLen:
+  quoi: >-
+    La politique de mot de passe du domaine autorise des mots de passe de moins de 8 caractères.
+  exploitation: >-
+    L'attaquant teste des mots de passe courts et courants sur tous les comptes (password spraying), ou
+    casse hors ligne les empreintes récupérées (hashcat) : un mot de passe de 7 caractères tombe en quelques minutes.
+  consequence: >-
+    Prise de comptes utilisateurs, parfois privilégiés, en très peu de temps.
+
+A-NTFRSOnSysvol:
+  quoi: >-
+    Le partage SYSVOL est encore répliqué avec NTFRS, l'ancien protocole remplacé par DFSR.
+  exploitation: >-
+    Pas d'attaque directe : NTFRS n'est plus supporté et peut répliquer des GPO incohérentes entre DC.
+  consequence: >-
+    Il bloque l'ajout de contrôleurs de domaine récents (Windows Server 2019 et plus) et la montée de version.
+
+A-NoGPOLLMNR:
+  quoi: >-
+    Le protocole LLMNR n'est pas désactivé : quand un nom n'est pas trouvé dans le DNS, les postes demandent
+    à tout le réseau local qui le possède.
+  exploitation: >-
+    Avec Responder, l'attaquant répond « c'est moi » à ces demandes ; le poste s'authentifie alors chez
+    lui et lui envoie l'empreinte NTLM de l'utilisateur.
+  consequence: >-
+    Il casse cette empreinte ou la relaie vers un autre serveur pour accéder aux ressources de l'utilisateur.
+
+A-NoNetSessionHardening:
+  quoi: >-
+    N'importe quel utilisateur peut lister les sessions ouvertes sur les serveurs et contrôleurs de domaine
+    (absence du durcissement NetCease).
+  exploitation: >-
+    BloodHound (collecteur SharpHound) utilise cette information pour savoir sur quelle machine chaque
+    administrateur est connecté.
+  consequence: >-
+    L'attaquant sait précisément quelle machine compromettre pour voler les identifiants d'un administrateur.
+
+A-NoServicePolicy:
+  quoi: >-
+    Aucune stratégie de mot de passe affinée n'impose des mots de passe longs (20 caractères et plus) aux
+    comptes de service.
+  exploitation: >-
+    Les comptes de service ont souvent un mot de passe court et jamais changé ; l'attaquant les cible par
+    Kerberoasting et casse leur mot de passe hors ligne.
+  consequence: >-
+    Prise de comptes de service, souvent administrateurs de serveurs ou de bases de données.
+
+A-NotEnoughDC:
+  quoi: >-
+    Le domaine n'a qu'un seul contrôleur de domaine.
+  exploitation: >-
+    Pas d'attaque directe : une panne, une corruption ou un rançongiciel sur ce serveur arrête tout
+    (connexions, GPO, DNS).
+  consequence: >-
+    Interruption complète de l'activité jusqu'à la restauration ; dans un lab, ce point peut être accepté.
+
+A-NullSession:
+  quoi: >-
+    L'annuaire peut être lu sans compte, par une « session nulle » (connexion anonyme).
+  exploitation: >-
+    L'attaquant récupère sans identifiant la liste des utilisateurs, des groupes et la politique de mot de
+    passe (enum4linux, rpcclient).
+  consequence: >-
+    Il prépare une attaque par mot de passe calibrée pour ne pas déclencher les verrouillages.
+
+A-PreWin2000Anonymous:
+  quoi: >-
+    Le groupe « Accès compatible pré-Windows 2000 » contient « Anonyme » ou « Tout le monde ».
+  exploitation: >-
+    Ce groupe a un droit de lecture large sur les comptes : l'attaquant lit l'annuaire sans aucun compte.
+  consequence: >-
+    Reconnaissance complète du domaine sans identifiant.
+
+A-PreWin2000AuthenticatedUsers:
+  quoi: >-
+    Le groupe « Accès compatible pré-Windows 2000 » contient « Utilisateurs authentifiés », un réglage
+    hérité des anciennes installations.
+  exploitation: >-
+    Tout compte du domaine obtient des droits de lecture plus larges que nécessaire sur les autres comptes.
+  consequence: >-
+    Reconnaissance facilitée pour un attaquant qui a compromis n'importe quel compte.
+
+A-PreWin2000Other:
+  quoi: >-
+    Des comptes ou groupes inhabituels ont été ajoutés au groupe « Accès compatible pré-Windows 2000 ».
+  exploitation: >-
+    Ils disposent d'un droit de lecture étendu sur l'annuaire ; c'est parfois la trace d'un ancien besoin
+    applicatif oublié.
+  consequence: >-
+    Des comptes peuvent lire plus d'informations que nécessaire.
+
+A-ProtectedUsers:
+  quoi: >-
+    Le groupe Protected Users n'existe pas dans le domaine, ce qui signale des contrôleurs de domaine ou un
+    niveau fonctionnel trop anciens.
+  exploitation: >-
+    Les comptes sensibles ne peuvent pas bénéficier de ses protections : leurs identifiants peuvent être
+    mis en cache, utilisés en NTLM et délégués.
+  consequence: >-
+    Le vol des identifiants des administrateurs reste plus facile (Mimikatz, pass-the-hash).
+
+A-PwdGPO:
+  quoi: >-
+    Des préférences de GPO contiennent des mots de passe (attribut cpassword), par exemple pour créer un
+    compte administrateur local.
+  exploitation: >-
+    Microsoft a publié en 2012 la clé de chiffrement utilisée : tout utilisateur du domaine lit ces
+    fichiers dans SYSVOL et déchiffre les mots de passe (gpp-decrypt, Get-GPPPassword).
+  consequence: >-
+    Récupération immédiate de mots de passe, souvent administrateur local sur tout le parc.
+
+A-ReversiblePwd:
+  quoi: >-
+    Une GPO active le stockage des mots de passe avec un chiffrement réversible.
+  exploitation: >-
+    Un attaquant qui obtient la base AD (DCSync) lit directement les mots de passe en clair des comptes
+    concernés.
+  consequence: >-
+    Réutilisation de ces mots de passe sur d'autres applications et services.
+
+A-RootDseAnonBinding:
+  quoi: >-
+    Les liaisons anonymes au RootDSE, l'entrée de base de l'annuaire, sont autorisées.
+  exploitation: >-
+    Sans compte, l'attaquant lit le nom du domaine, la version des DC et les fonctionnalités supportées.
+  consequence: >-
+    Informations utiles à la reconnaissance ; le risque reste limité, l'accès étant nécessaire au fonctionnement de certains clients.
+
+A-SHA0IntermediateCert:
+  quoi: >-
+    Un certificat intermédiaire est signé avec SHA-0, un algorithme cassé.
+  exploitation: >-
+    Un attaquant peut fabriquer un faux certificat avec une signature valide de cette autorité.
+  consequence: >-
+    Émission de certificats frauduleux reconnus par vos machines.
+
+A-SHA0RootCert:
+  quoi: >-
+    Un certificat racine est signé avec SHA-0.
+  exploitation: >-
+    L'attaque directe est limitée pour une racine, mais l'algorithme est cassé.
+  consequence: >-
+    Le certificat doit être remplacé.
+
+A-SHA1IntermediateCert:
+  quoi: >-
+    Un certificat intermédiaire est signé avec SHA-1, pour lequel des collisions ont été démontrées (SHAttered, 2017).
+  exploitation: >-
+    Avec des moyens importants, un attaquant peut fabriquer un faux certificat signé par cette autorité.
+  consequence: >-
+    Risque de certificats frauduleux, et refus progressif de ces certificats par les navigateurs et systèmes.
+
+A-SHA1RootCert:
+  quoi: >-
+    Un certificat racine est signé avec SHA-1.
+  exploitation: >-
+    La signature de la racine elle-même est peu exploitable, mais l'algorithme est déprécié.
+  consequence: >-
+    À remplacer lors du prochain renouvellement de la PKI.
+
+A-SMB2SignatureNotEnabled:
+  quoi: >-
+    La signature SMB n'est pas activée sur les contrôleurs de domaine.
+  exploitation: >-
+    Un attaquant sur le réseau intercepte ou relaie les connexions SMB (ntlmrelayx), et peut modifier les
+    fichiers échangés, y compris les GPO téléchargées depuis SYSVOL.
+  consequence: >-
+    Prise de contrôle de sessions et injection de fausses GPO.
+
+A-SMB2SignatureNotRequired:
+  quoi: >-
+    La signature SMB est proposée mais pas exigée sur les contrôleurs de domaine.
+  exploitation: >-
+    Tant qu'elle n'est pas obligatoire, l'attaquant négocie une session non signée et relaie une
+    authentification capturée vers le DC (ntlmrelayx).
+  consequence: >-
+    Il accède au DC avec les droits de la victime.
+
+A-SmartCardPwdRotation:
+  quoi: >-
+    La rotation automatique des secrets des comptes « carte à puce obligatoire » est désactivée.
+  exploitation: >-
+    Ces comptes ont un secret NTLM caché que l'utilisateur ne connaît pas ; l'attaquant qui l'a volé une
+    fois (Mimikatz) le réutilise indéfiniment (pass-the-hash).
+  consequence: >-
+    Accès permanent au compte, même si la carte à puce est retirée ou remplacée.
+
+A-SmartCardRequired:
+  quoi: >-
+    Des comptes « carte à puce obligatoire » ont un secret NTLM qui n'a pas changé depuis longtemps.
+  exploitation: >-
+    Ce secret, volé une fois sur une machine (Mimikatz), permet de s'authentifier sans la carte (pass-the-hash).
+  consequence: >-
+    Accès durable au compte, souvent privilégié, sans avoir la carte à puce.
+
+A-UnixPwd:
+  quoi: >-
+    Des mots de passe sont stockés dans les attributs unixUserPassword ou userPassword des comptes.
+  exploitation: >-
+    Ces attributs sont souvent lisibles par d'autres utilisateurs : l'attaquant les récupère par une simple requête LDAP.
+  consequence: >-
+    Il obtient des mots de passe, parfois en clair, et les réutilise.
+
+A-WSUS-SslProtocol:
+  quoi: >-
+    Le serveur WSUS accepte des protocoles SSL/TLS obsolètes.
+  exploitation: >-
+    Un attaquant placé sur le réseau peut affaiblir le chiffrement et tenter d'intercepter ou modifier les mises à jour.
+  consequence: >-
+    Risque d'injection de fausses mises à jour exécutées en SYSTEM sur les postes.
+
+A-WeakRSARootCert:
+  quoi: >-
+    Un certificat utilise une clé RSA de moins de 1024 bits.
+  exploitation: >-
+    Une clé aussi courte peut être factorisée avec des moyens raisonnables ; l'attaquant retrouve alors la clé privée.
+  consequence: >-
+    Il se fait passer pour le détenteur du certificat ou émet de faux certificats.
+
+A-WeakRSARootCert2:
+  quoi: >-
+    Un certificat utilise une clé RSA entre 1024 et 2048 bits.
+  exploitation: >-
+    Ces clés ne sont pas cassées en pratique, mais ne sont plus considérées comme sûres sur le long terme.
+  consequence: >-
+    Le certificat doit être remplacé par une clé de 2048 bits ou plus lors du prochain renouvellement.
+
+# --- Comptes privilégiés (P-*) -------------------------------------------------------------
+
+P-AdminEmailOn:
+  quoi: >-
+    Des comptes administrateurs ont une boîte aux lettres : ils reçoivent et lisent des e-mails.
+  exploitation: >-
+    L'attaquant envoie un hameçonnage ciblé (pièce jointe piégée, faux lien de connexion) directement
+    à ce compte ; s'il est ouvert depuis la session administrateur, le code s'exécute avec ces droits.
+  consequence: >-
+    Un seul clic donne à l'attaquant les droits d'administration du domaine.
+
+P-AdminLogin:
+  quoi: >-
+    Le compte Administrateur intégré (RID 500) est utilisé régulièrement pour se connecter.
+  exploitation: >-
+    Chaque connexion laisse son empreinte de mot de passe en mémoire sur la machine utilisée ;
+    l'attaquant la récupère avec Mimikatz puis la réutilise (pass-the-hash).
+  consequence: >-
+    Ce compte ne peut pas être verrouillé et a tous les droits : le voler donne le domaine.
+
+P-AdminNum:
+  quoi: >-
+    Le nombre de comptes membres des groupes d'administration est trop élevé.
+  exploitation: >-
+    L'attaquant n'a besoin que d'un seul de ces comptes : plus il y en a, plus il trouvera un mot de
+    passe faible, une session ouverte sur un poste ou un compte oublié.
+  consequence: >-
+    Chaque compte administrateur supplémentaire est un chemin de plus vers le contrôle total du domaine.
+
+P-AdminPwdTooOld:
+  quoi: >-
+    Des comptes administrateurs n'ont pas changé de mot de passe depuis plus de 3 ans.
+  exploitation: >-
+    Ce mot de passe a pu être capturé lors d'une attaque passée, noté, réutilisé ailleurs ou retrouvé
+    dans une sauvegarde ; l'attaquant l'utilise tel quel.
+  consequence: >-
+    Accès administrateur au domaine sans avoir à attaquer quoi que ce soit.
+
+P-ControlPathIndirectEveryone:
+  quoi: >-
+    Une chaîne de permissions (groupes imbriqués, droits sur des objets) permet à tous les utilisateurs
+    d'atteindre, par rebonds, un groupe d'administration.
+  exploitation: >-
+    L'attaquant cartographie ces chemins avec BloodHound puis les suit pas à pas : réinitialiser un mot
+    de passe, s'ajouter à un groupe, modifier une GPO…
+  consequence: >-
+    N'importe quel compte utilisateur compromis devient administrateur du domaine.
+
+P-ControlPathIndirectMany:
+  quoi: >-
+    Une chaîne de permissions permet à un grand nombre de comptes d'atteindre des privilèges élevés.
+  exploitation: >-
+    L'attaquant repère ces chemins avec BloodHound et compromet l'un des nombreux comptes qui y ont accès.
+  consequence: >-
+    La surface d'attaque vers les droits d'administration est très large.
+
+P-DCOwner:
+  quoi: >-
+    Le propriétaire d'un objet contrôleur de domaine n'est pas un groupe d'administration (souvent le
+    compte qui a promu le serveur).
+  exploitation: >-
+    Le propriétaire d'un objet peut toujours réécrire ses permissions : l'attaquant qui contrôle ce compte
+    se donne tous les droits sur le DC, par exemple pour configurer une délégation (RBCD).
+  consequence: >-
+    Il peut usurper n'importe quel utilisateur auprès du DC, donc prendre le domaine.
+
+P-DNSAdmin:
+  quoi: >-
+    Le groupe DnsAdmins contient des membres.
+  exploitation: >-
+    Sans le correctif d'octobre 2021, un membre fait charger une DLL de son choix par le service DNS,
+    qui tourne en SYSTEM sur les contrôleurs de domaine (commande dnscmd /config /serverlevelplugindll).
+  consequence: >-
+    Exécution de code en SYSTEM sur un DC, donc contrôle total du domaine.
+
+P-DNSDelegation:
+  quoi: >-
+    Des droits d'écriture ont été délégués explicitement sur l'objet du service DNS (MicrosoftDNS).
+  exploitation: >-
+    Comme pour DnsAdmins, un compte avec ces droits pouvait faire charger une DLL par le service DNS
+    du DC, ou modifier des enregistrements pour détourner le trafic.
+  consequence: >-
+    Exécution de code sur un DC, ou interception du trafic de clients vers une fausse machine.
+
+P-DangerousExtendedRight:
+  quoi: >-
+    Des droits étendus sensibles (réinitialiser un mot de passe, répliquer les secrets, écrire les membres
+    d'un groupe…) ont été délégués sur une partie de l'annuaire.
+  exploitation: >-
+    L'attaquant qui contrôle le compte délégataire réinitialise le mot de passe d'un compte cible ou
+    utilise le droit de réplication pour extraire des secrets (DCSync).
+  consequence: >-
+    Selon la portée de la délégation, il prend le contrôle d'utilisateurs, de serveurs ou du domaine entier.
+
+P-Delegated:
+  quoi: >-
+    Des comptes administrateurs n'ont pas l'option « Le compte est sensible et ne peut pas être délégué ».
+  exploitation: >-
+    Quand l'administrateur se connecte à un serveur configuré en délégation, ce serveur peut réutiliser
+    son identité ; l'attaquant qui contrôle ce serveur récupère ses tickets (Rubeus).
+  consequence: >-
+    Compromettre un serveur ordinaire suffit pour agir comme l'administrateur sur tout le domaine.
+
+P-DelegationDCa2d2:
+  quoi: >-
+    Un compte est autorisé, par délégation contrainte, à se présenter auprès d'un service d'un
+    contrôleur de domaine au nom d'autres utilisateurs.
+  exploitation: >-
+    L'attaquant qui contrôle ce compte demande un ticket pour le DC au nom d'un administrateur (S4U avec
+    Rubeus ou getST.py), puis l'utilise pour accéder au DC.
+  consequence: >-
+    Accès administrateur au contrôleur de domaine, donc au domaine.
+
+P-DelegationDCsourcedeleg:
+  quoi: >-
+    L'attribut de délégation basée sur les ressources (msDS-AllowedToActOnBehalfOfOtherIdentity) d'un
+    contrôleur de domaine contient des comptes.
+  exploitation: >-
+    L'attaquant qui contrôle un de ces comptes obtient un ticket vers le DC au nom de n'importe quel
+    administrateur (attaque RBCD, avec Rubeus ou getST.py).
+  consequence: >-
+    Accès administrateur au DC, donc prise de contrôle du domaine.
+
+P-DelegationDCt2a4d:
+  quoi: >-
+    Un compte a une délégation avec transition de protocole vers un contrôleur de domaine : il peut
+    obtenir un ticket au nom de quelqu'un sans que cette personne s'authentifie.
+  exploitation: >-
+    L'attaquant qui contrôle ce compte demande directement un ticket pour le DC au nom d'un administrateur (S4U2Self + S4U2Proxy).
+  consequence: >-
+    Il devient administrateur du DC sans connaître aucun mot de passe d'administrateur.
+
+P-DelegationEveryone:
+  quoi: >-
+    Une délégation de droits d'administration a été accordée à « Tout le monde » ou « Utilisateurs authentifiés ».
+  exploitation: >-
+    Tout compte du domaine, même le moins privilégié, dispose de ces droits ; l'attaquant les utilise
+    dès qu'il a un compte.
+  consequence: >-
+    Selon les droits accordés, modification d'objets sensibles jusqu'à la prise du domaine.
+
+P-DelegationFileDeployed:
+  quoi: >-
+    Des fichiers déployés par GPO (paquets MSI, scripts, exécutables) sont modifiables par des utilisateurs standards.
+  exploitation: >-
+    L'attaquant remplace le fichier par une version piégée ; les machines le récupèrent et l'exécutent
+    au prochain démarrage ou à la prochaine application des stratégies.
+  consequence: >-
+    Exécution de code, souvent en SYSTEM, sur toutes les machines ciblées par la GPO.
+
+P-DelegationGPOData:
+  quoi: >-
+    Des GPO peuvent être modifiées par des utilisateurs qui ne sont pas administrateurs.
+  exploitation: >-
+    L'attaquant ajoute à la GPO une tâche planifiée ou un script de démarrage (outils SharpGPOAbuse ou pyGPOAbuse).
+  consequence: >-
+    Exécution de code en SYSTEM sur toutes les machines où s'applique la GPO, contrôleurs de domaine compris.
+
+P-DelegationKeyAdmin:
+  quoi: >-
+    Un défaut de la préparation du domaine pour Windows Server 2016 (adprep) a donné au groupe
+    « Administrateurs clés » des droits trop larges à la racine du domaine.
+  exploitation: >-
+    Un membre de ce groupe, ou l'attaquant qui en contrôle un, peut écrire l'attribut msDS-KeyCredentialLink
+    de comptes sensibles (attaque Shadow Credentials, avec Whisker ou pyWhisker).
+  consequence: >-
+    Il s'authentifie à la place de ces comptes, y compris des contrôleurs de domaine.
+
+P-DelegationLoginScript:
+  quoi: >-
+    Des scripts exécutés à l'ouverture de session sont modifiables par des utilisateurs standards.
+  exploitation: >-
+    L'attaquant ajoute ses commandes dans le script ; elles s'exécutent à la prochaine connexion de
+    chaque utilisateur concerné, administrateurs compris.
+  consequence: >-
+    Il prend la main sur les sessions des autres utilisateurs, et sur un administrateur dès que celui-ci se connecte.
+
+P-DisplaySpecifier:
+  quoi: >-
+    Des « Display Specifiers » personnalisés font lancer par les consoles d'administration un programme
+    stocké hors de SYSVOL, à un emplacement modifiable.
+  exploitation: >-
+    L'attaquant remplace ce programme ; il s'exécute dès qu'un administrateur ouvre le menu concerné
+    dans la console « Utilisateurs et ordinateurs Active Directory ».
+  consequence: >-
+    Exécution de code avec les droits de l'administrateur.
+
+P-DsHeuristicsAdminSDExMask:
+  quoi: >-
+    L'attribut dSHeuristics exclut certains groupes d'opérateurs (Account, Server, Print, Backup Operators)
+    de la protection AdminSDHolder.
+  exploitation: >-
+    Les permissions de ces groupes et de leurs membres ne sont plus rétablies automatiquement : un
+    attaquant peut s'y donner des droits qui resteront en place.
+  consequence: >-
+    Il prend le contrôle de groupes qui ont, indirectement, les moyens d'administrer les DC.
+
+P-DsHeuristicsDoListObject:
+  quoi: >-
+    Le mode « DoListObject » est activé : AD utilise une autre manière, rarement utilisée, de vérifier
+    qui peut voir les objets.
+  exploitation: >-
+    Pas d'attaque directe : le risque est qu'une permission mal comprise rende visibles, ou au contraire
+    masque, des objets sensibles.
+  consequence: >-
+    Des erreurs de configuration plus difficiles à détecter lors des revues de droits.
+
+P-ExchangeAdminSDHolder:
+  quoi: >-
+    L'installation d'Exchange a ajouté des droits sur l'AdminSDHolder, le modèle de permissions recopié
+    sur tous les comptes administrateurs.
+  exploitation: >-
+    Les groupes Exchange obtiennent ainsi des droits sur les comptes d'administrateurs ; l'attaquant
+    qui compromet un serveur Exchange les utilise pour les modifier.
+  consequence: >-
+    Prise de contrôle des comptes administrateurs depuis un serveur Exchange compromis.
+
+P-ExchangePrivEsc:
+  quoi: >-
+    Le groupe « Exchange Windows Permissions » peut modifier les permissions de la racine du domaine.
+  exploitation: >-
+    L'attaquant qui compromet Exchange, ou relaie son authentification (PrivExchange avec ntlmrelayx),
+    se donne les droits de réplication.
+  consequence: >-
+    Il extrait tous les mots de passe du domaine par DCSync.
+
+P-Inactive:
+  quoi: >-
+    Des comptes administrateurs ne sont plus utilisés depuis longtemps mais restent actifs.
+  exploitation: >-
+    L'attaquant cible ces comptes (mot de passe ancien, fuité ou deviné) ; leur utilisation ne surprend
+    personne puisque personne ne les suit.
+  consequence: >-
+    Accès administrateur discret au domaine.
+
+P-Kerberoasting:
+  quoi: >-
+    Des comptes administrateurs ont un SPN (nom de service) : n'importe qui peut demander un ticket
+    chiffré avec leur mot de passe.
+  exploitation: >-
+    Avec un simple compte utilisateur, l'attaquant demande le ticket (Rubeus ou GetUserSPNs.py) et casse
+    le mot de passe hors ligne avec hashcat, sans aucun verrouillage.
+  consequence: >-
+    Si le mot de passe est faible, l'attaquant devient directement administrateur du domaine.
+
+P-LoginDCEveryone:
+  quoi: >-
+    Une GPO autorise tous les utilisateurs à ouvrir une session sur les contrôleurs de domaine, localement ou en Bureau à distance.
+  exploitation: >-
+    L'attaquant se connecte directement au DC avec un compte ordinaire et y cherche une faille d'élévation
+    de privilèges locale.
+  consequence: >-
+    Une seule élévation locale réussie sur un DC donne le domaine entier.
+
+P-LogonDenied:
+  quoi: >-
+    Rien n'empêche les administrateurs du domaine d'ouvrir une session sur des postes de travail ou des
+    serveurs ordinaires : il n'y a pas de cloisonnement par niveaux (tiering).
+  exploitation: >-
+    L'attaquant compromet un poste, attend qu'un administrateur s'y connecte, puis récupère ses identifiants
+    en mémoire avec Mimikatz.
+  consequence: >-
+    Le vol d'un seul poste peut mener à la prise de tout le domaine.
+
+P-OperatorsEmpty:
+  quoi: >-
+    Les groupes Opérateurs de compte, de serveur, de sauvegarde ou d'impression contiennent des membres.
+  exploitation: >-
+    Ces groupes ont des droits indirects puissants : se connecter aux DC, sauvegarder la base AD
+    (NTDS.dit), modifier des comptes ou charger des pilotes.
+  consequence: >-
+    Un membre compromis peut extraire tous les mots de passe ou exécuter du code sur un DC.
+
+P-PrivilegeEveryone:
+  quoi: >-
+    Une GPO accorde à tous les utilisateurs des privilèges dangereux (SeDebugPrivilege, SeBackupPrivilege,
+    SeImpersonatePrivilege…).
+  exploitation: >-
+    Ces privilèges permettent de lire la mémoire de LSASS (Mimikatz), de copier n'importe quel fichier
+    (base SAM, NTDS.dit) ou d'usurper un compte système (attaques « Potato »).
+  consequence: >-
+    Tout utilisateur devient administrateur des machines concernées et peut voler les identifiants qui s'y trouvent.
+
+P-ProtectedUsers:
+  quoi: >-
+    Des comptes privilégiés ne sont pas membres du groupe Protected Users, qui bloque NTLM, la délégation
+    et la mise en cache des identifiants.
+  exploitation: >-
+    Leurs identifiants restent en mémoire sur les machines où ils se connectent et peuvent être réutilisés
+    (pass-the-hash, vol de ticket avec Mimikatz).
+  consequence: >-
+    Le vol des identifiants d'un administrateur reste beaucoup plus facile.
+
+P-RODCAdminRevealed:
+  quoi: >-
+    Le mot de passe d'un administrateur est stocké sur un contrôleur en lecture seule (RODC), souvent
+    placé dans un site moins protégé.
+  exploitation: >-
+    L'attaquant qui accède au RODC (vol physique, compromission locale) extrait les secrets qu'il contient.
+  consequence: >-
+    Il obtient le mot de passe d'un administrateur du domaine.
+
+P-RODCAllowedGroup:
+  quoi: >-
+    Le groupe « Groupe de réplication dont le mot de passe RODC est autorisé » contient des membres.
+  exploitation: >-
+    Les mots de passe de ces membres sont copiés sur tous les RODC ; l'attaquant qui compromet un seul
+    RODC les récupère.
+  consequence: >-
+    Vol des comptes concernés, et du domaine si l'un d'eux est privilégié.
+
+P-RODCDeniedGroup:
+  quoi: >-
+    Le groupe « Groupe de réplication dont le mot de passe RODC est refusé » ne contient plus tous ses
+    membres par défaut (groupes d'administration, krbtgt…).
+  exploitation: >-
+    Les secrets de comptes sensibles peuvent alors être copiés sur un RODC, où l'attaquant les récupère.
+  consequence: >-
+    Vol de comptes privilégiés à partir d'un RODC compromis.
+
+P-RODCKrbtgtOrphan:
+  quoi: >-
+    Des comptes krbtgt de RODC supprimés sont restés dans l'annuaire avec un secret encore valide.
+  exploitation: >-
+    L'attaquant qui possède ce secret (récupéré sur l'ancien RODC) peut encore forger des tickets Kerberos.
+  consequence: >-
+    Accès persistant au domaine à partir d'un serveur qui n'existe plus.
+
+P-RODCNeverReveal:
+  quoi: >-
+    La liste des comptes dont le secret ne doit jamais être copié sur les RODC ne contient pas tous les
+    groupes privilégiés.
+  exploitation: >-
+    Un administrateur qui se connecte via un RODC peut voir son secret mis en cache sur ce serveur,
+    où l'attaquant le récupère.
+  consequence: >-
+    Vol d'un compte administrateur à partir d'un RODC compromis.
+
+P-RODCRevealOnDemand:
+  quoi: >-
+    Un groupe privilégié est autorisé à voir ses secrets copiés sur un RODC.
+  exploitation: >-
+    Les mots de passe de ce groupe se retrouvent sur un serveur souvent placé dans un site distant et
+    moins surveillé ; l'attaquant les y récupère.
+  consequence: >-
+    Vol de comptes privilégiés, voire du domaine entier.
+
+P-RODCSYSVOLWrite:
+  quoi: >-
+    Un contrôleur en lecture seule (RODC) a des droits d'écriture sur SYSVOL.
+  exploitation: >-
+    L'attaquant qui compromet ce RODC modifie les GPO ou les scripts stockés dans SYSVOL, qui se
+    répliquent vers tous les DC.
+  consequence: >-
+    Exécution de code sur toutes les machines du domaine à partir d'un serveur censé être en lecture seule.
+
+P-RecoveryModeUnprotected:
+  quoi: >-
+    La console de récupération de Windows permet d'ouvrir une session administrateur automatiquement,
+    sans mot de passe.
+  exploitation: >-
+    Quiconque a un accès physique (ou à la console d'une VM) redémarre la machine en mode récupération
+    et obtient les droits administrateur.
+  consequence: >-
+    Sur un DC, il copie la base AD et récupère tous les mots de passe du domaine.
+
+P-RecycleBin:
+  quoi: >-
+    La corbeille Active Directory n'est pas activée.
+  exploitation: >-
+    Ce n'est pas une faille directe : un attaquant, ou une erreur, qui supprime des OU ou des comptes
+    provoque des dégâts qu'on ne peut pas annuler simplement.
+  consequence: >-
+    La restauration demande une remise en état depuis une sauvegarde, avec coupure de service et risque de perte.
+
+P-SchemaAdmin:
+  quoi: >-
+    Le groupe « Administrateurs du schéma » contient des membres, alors qu'il devrait être vide en dehors
+    des modifications ponctuelles du schéma.
+  exploitation: >-
+    L'attaquant qui compromet un membre modifie le schéma, par exemple les permissions par défaut des
+    nouveaux objets, pour se donner des droits durables.
+  consequence: >-
+    Modifications irréversibles de toute la forêt, qui peuvent obliger à la reconstruire.
+
+P-ServiceDomainAdmin:
+  quoi: >-
+    Des comptes membres des Admins du domaine ont un mot de passe qui n'expire jamais ; ce sont souvent
+    des comptes de service.
+  exploitation: >-
+    Le mot de passe est stocké dans des fichiers de configuration ou des tâches planifiées, et souvent
+    attaquable par Kerberoasting ; une fois trouvé, il reste valable indéfiniment.
+  consequence: >-
+    Accès administrateur permanent au domaine.
+
+P-TrustedCredManAccessPrivilege:
+  quoi: >-
+    Le privilège « Accéder au gestionnaire d'informations d'identification en tant qu'appelant de
+    confiance » est accordé à des comptes.
+  exploitation: >-
+    Il permet de sauvegarder et lire les identifiants enregistrés par les utilisateurs dans le
+    gestionnaire d'identifiants Windows.
+  consequence: >-
+    Vol des mots de passe enregistrés (partages, Bureau à distance, sites internes) des autres utilisateurs.
+
+P-UnconstrainedDelegation:
+  quoi: >-
+    Des serveurs ont la délégation Kerberos non contrainte : ils reçoivent et gardent en mémoire le
+    ticket complet (TGT) de chaque utilisateur qui s'y connecte.
+  exploitation: >-
+    L'attaquant compromet un de ces serveurs, puis force un contrôleur de domaine à s'y connecter
+    (PrinterBug ou PetitPotam) et récupère son ticket avec Rubeus.
+  consequence: >-
+    Avec le ticket du DC, il extrait tous les mots de passe du domaine (DCSync).
+
+P-UnkownDelegation:
+  quoi: >-
+    Une délégation de droits pointe vers un SID inconnu : le compte ou le groupe a été supprimé mais ses
+    droits sont restés.
+  exploitation: >-
+    Si un compte retrouve ce SID (migration avec SIDHistory, restauration d'objet), il récupère
+    automatiquement ces droits.
+  consequence: >-
+    Des droits d'administration peuvent réapparaître sur un compte inattendu.
+
+P-UnprotectedOU:
+  quoi: >-
+    Des unités d'organisation ne sont pas protégées contre la suppression accidentelle.
+  exploitation: >-
+    Pas d'attaque directe : une fausse manipulation, ou un attaquant, supprime d'un clic une OU entière
+    avec tous ses comptes.
+  consequence: >-
+    Perte de comptes et d'ordinateurs, interruption de service, restauration longue.
+
+# --- Relations d'approbation (T-* et S-Domain$$$) ------------------------------------------
+
+S-Domain$$$:
+  quoi: >-
+    Un groupe nommé DOMAINE$$$ existe : il active l'audit de migration et autorise l'écriture de
+    SIDHistory, utilisée lors des migrations de domaines.
+  exploitation: >-
+    Un attaquant qui contrôle le domaine s'en sert pour ajouter le SID d'un groupe d'administration dans
+    le SIDHistory d'un compte qu'il contrôle.
+  consequence: >-
+    Le compte a des droits d'administrateur invisibles dans les groupes (persistance).
+
+T-AlgsAES:
+  quoi: >-
+    Une relation d'approbation n'a pas le chiffrement AES activé : les tickets entre domaines utilisent RC4.
+  exploitation: >-
+    Les tickets RC4 sont plus faciles à casser ou à forger ; une approbation RC4 facilite aussi
+    l'attaque par « ticket inter-domaine ».
+  consequence: >-
+    Affaiblissement des échanges entre domaines ; la relation risque aussi de cesser de fonctionner
+    quand RC4 sera désactivé.
+
+T-AzureADSSO:
+  quoi: >-
+    Le compte AZUREADSSOACC, utilisé pour l'authentification unique vers Microsoft Entra ID (Azure AD),
+    n'a pas changé de mot de passe depuis longtemps.
+  exploitation: >-
+    L'attaquant qui récupère son secret (DCSync) forge des tickets Kerberos (Silver Ticket) acceptés par
+    Entra ID pour n'importe quel utilisateur.
+  consequence: >-
+    Il se connecte à Microsoft 365 et aux applications cloud au nom de n'importe qui, administrateurs compris.
+
+T-Downlevel:
+  quoi: >-
+    Une relation d'approbation utilise l'ancien format compatible Windows NT4.
+  exploitation: >-
+    Ces approbations reposent sur NTLM et ne bénéficient pas des protections modernes (filtrage, Kerberos).
+  consequence: >-
+    Interception et relais d'authentifications entre domaines plus faciles.
+
+T-FileDeployedOutOfDomain:
+  quoi: >-
+    Des GPO de votre domaine déploient des fichiers (MSI, exécutables) stockés sur un serveur d'un autre domaine.
+  exploitation: >-
+    L'attaquant qui compromet l'autre domaine remplace ces fichiers par des versions piégées.
+  consequence: >-
+    Ses programmes s'exécutent sur vos machines : il passe d'un domaine à l'autre.
+
+T-Inactive:
+  quoi: >-
+    Une relation d'approbation pointe vers un domaine qui n'est plus actif.
+  exploitation: >-
+    Le secret de l'approbation reste valide ; quiconque l'a récupéré, ou recrée un domaine portant le
+    même nom, peut forger des tickets acceptés par votre domaine.
+  consequence: >-
+    Une porte d'entrée oubliée vers vos ressources.
+
+T-SIDFiltering:
+  quoi: >-
+    Le filtrage des SID est désactivé sur une relation d'approbation : votre domaine accepte tous les SID
+    présentés par le domaine approuvé, y compris ceux de vos propres groupes d'administration.
+  exploitation: >-
+    Un administrateur, ou un attaquant, du domaine approuvé forge un ticket contenant le SID de vos
+    Admins du domaine dans SIDHistory (Golden Ticket inter-domaine avec Mimikatz).
+  consequence: >-
+    Il devient immédiatement administrateur de votre domaine.
+
+T-SIDHistoryDangerous:
+  quoi: >-
+    Le SIDHistory de certains comptes contient le SID d'un groupe d'administration.
+  exploitation: >-
+    Le compte a les droits du groupe sans en être membre ; c'est la trace typique d'une porte dérobée
+    posée par un attaquant (Mimikatz « sid::add », DCShadow).
+  consequence: >-
+    Un accès administrateur caché qui survit aux revues des groupes.
+
+T-SIDHistorySameDomain:
+  quoi: >-
+    Le SIDHistory de certains comptes contient un SID de votre propre domaine, ce qui n'arrive pas lors
+    d'une migration normale.
+  exploitation: >-
+    C'est généralement une porte dérobée : l'attaquant a donné à un compte les droits d'un autre
+    compte du même domaine, souvent privilégié.
+  consequence: >-
+    Droits cachés, et probable signe d'une compromission passée.
+
+T-SIDHistoryUnknownDomain:
+  quoi: >-
+    Des comptes ont un SIDHistory provenant d'un domaine qui n'existe plus.
+  exploitation: >-
+    Ces SID restent présents dans les tickets des comptes ; un attaquant qui recrée un domaine avec le
+    même SID ou exploite une approbation peut les réutiliser.
+  consequence: >-
+    Des droits hérités d'une ancienne migration restent exploitables.
+
+T-ScriptOutOfDomain:
+  quoi: >-
+    Des scripts de connexion utilisés par vos comptes sont stockés sur un serveur d'un autre domaine.
+  exploitation: >-
+    L'attaquant qui compromet l'autre domaine modifie ces scripts.
+  consequence: >-
+    Son code s'exécute à l'ouverture de session de vos utilisateurs, administrateurs compris.
+
+T-TGTDelegation:
+  quoi: >-
+    La délégation de tickets (TGT) est autorisée sur une approbation de forêt.
+  exploitation: >-
+    Un serveur en délégation non contrainte dans la forêt approuvée reçoit le ticket complet de vos
+    utilisateurs qui s'y connectent ; l'attaquant force vos DC à s'y authentifier (PrinterBug).
+  consequence: >-
+    Avec le ticket d'un de vos DC, l'attaquant prend le contrôle de votre forêt.
+
+# --- Objets obsolètes (S-*) ---------------------------------------------------------------
+
+S-ADRegistration:
+  quoi: >-
+    L'attribut ms-DS-MachineAccountQuota vaut 10 par défaut : chaque utilisateur du domaine peut
+    joindre jusqu'à 10 ordinateurs, donc créer 10 comptes machine dont il connaît le mot de passe.
+  exploitation: >-
+    Avec un simple compte utilisateur, l'attaquant crée un compte machine (outil addcomputer.py
+    d'Impacket ou Powermad) et s'en sert comme tremplin : délégation basée sur les ressources (RBCD),
+    relais NTLM vers LDAP, ou exploitation de la faille noPac (CVE-2021-42278/42287).
+  consequence: >-
+    Ces attaques mènent à l'usurpation d'un administrateur sur un serveur ou un contrôleur de domaine,
+    voire à la prise de contrôle complète du domaine.
+
+S-ADRegistrationSchema:
+  quoi: >-
+    Une classe du schéma a été modifiée (attribut possSuperiors) pour autoriser la création d'objets
+    à des emplacements normalement interdits.
+  exploitation: >-
+    Un attaquant qui a le droit de créer des objets dans un conteneur peu surveillé y crée des comptes
+    utilisateurs ou ordinateurs que personne ne pense à contrôler.
+  consequence: >-
+    Il dispose de comptes cachés pour revenir dans le domaine (persistance) et pour lancer les attaques
+    qui nécessitent un compte machine (RBCD, relais).
+
+S-AesNotEnabled:
+  quoi: >-
+    Des comptes de service n'acceptent que le chiffrement Kerberos RC4, ancien et faible, au lieu d'AES.
+  exploitation: >-
+    N'importe quel utilisateur du domaine demande un ticket de service pour ces comptes
+    (Kerberoasting, avec Rubeus ou GetUserSPNs.py) et casse le mot de passe hors ligne avec hashcat ;
+    un ticket RC4 se casse beaucoup plus vite qu'un ticket AES.
+  consequence: >-
+    Il obtient le mot de passe du compte de service, souvent doté de droits élevés sur des serveurs.
+    Ces services risquent aussi de tomber en panne quand Microsoft désactivera RC4 par défaut.
+
+S-C-Inactive:
+  quoi: >-
+    Des comptes d'ordinateurs disparus (postes recyclés, serveurs décommissionnés) sont toujours actifs
+    dans l'annuaire.
+  exploitation: >-
+    Un attaquant qui récupère le secret d'un de ces comptes (ancien disque, sauvegarde, machine
+    restaurée) l'utilise pour s'authentifier dans le domaine sans que personne ne le remarque.
+  consequence: >-
+    Il dispose d'un accès discret et durable ; ces comptes polluent aussi l'inventaire et cachent les
+    vraies machines à risque.
+
+S-C-PrimaryGroup:
+  quoi: >-
+    Des ordinateurs ont un groupe principal (primaryGroupID) différent de « Ordinateurs du domaine ».
+    Cette appartenance n'apparaît pas dans la liste des membres du groupe.
+  exploitation: >-
+    Un attaquant place un compte machine qu'il contrôle dans un groupe sensible via son groupe principal :
+    les outils et consoles qui lisent la liste des membres ne le voient pas.
+  consequence: >-
+    Le compte possède des droits élevés (parfois administrateur) tout en restant invisible lors des
+    revues de groupes : c'est une technique de persistance connue.
+
+S-C-Reversible:
+  quoi: >-
+    Des comptes ordinateurs ont l'option « stocker le mot de passe en utilisant un chiffrement réversible ».
+    Leur mot de passe est enregistré de façon déchiffrable dans la base AD.
+  exploitation: >-
+    Un attaquant qui obtient une copie de la base (DCSync avec Mimikatz ou secretsdump.py, sauvegarde,
+    fichier NTDS.dit) lit directement le mot de passe en clair.
+  consequence: >-
+    Il réutilise ce mot de passe pour s'authentifier comme la machine, y compris sur d'autres systèmes
+    où le même secret serait employé.
+
+S-DC-2000:
+  quoi: >-
+    Un contrôleur de domaine tourne encore sous Windows 2000, sans aucun correctif de sécurité depuis 2010.
+  exploitation: >-
+    Des exploits publics et automatisés (Metasploit) permettent d'exécuter du code à distance sur ce
+    système sans aucun identifiant.
+  consequence: >-
+    Prendre ce DC revient à prendre tout le domaine : l'attaquant lit tous les mots de passe et peut
+    forger n'importe quel ticket (Golden Ticket).
+
+S-DC-2003:
+  quoi: >-
+    Un contrôleur de domaine tourne sous Windows Server 2003, sans correctif de sécurité depuis 2015.
+  exploitation: >-
+    Il est vulnérable à des failles exploitées en masse comme MS17-010 (EternalBlue) ou MS08-067,
+    disponibles dans Metasploit, qui donnent l'exécution de code à distance sans compte.
+  consequence: >-
+    Prendre ce DC revient à prendre tout le domaine : l'attaquant lit tous les mots de passe et peut
+    forger n'importe quel ticket (Golden Ticket).
+
+S-DC-2008:
+  quoi: >-
+    Un contrôleur de domaine tourne sous Windows Server 2008, qui ne reçoit plus de correctifs publics
+    depuis janvier 2020.
+  exploitation: >-
+    Chaque nouvelle faille Windows découverte depuis (Zerologon, PrintNightmare, failles Kerberos)
+    reste ouverte et peut être exploitée avec des outils publics.
+  consequence: >-
+    Une seule faille non corrigée sur un DC suffit pour prendre le contrôle complet du domaine.
+
+S-DC-2012:
+  quoi: >-
+    Un contrôleur de domaine tourne sous Windows Server 2012 ou 2012 R2, hors support depuis octobre 2023.
+  exploitation: >-
+    Les failles publiées depuis cette date ne sont plus corrigées ; leurs exploits deviennent publics
+    quelques semaines après les bulletins de Microsoft.
+  consequence: >-
+    Le DC devient le maillon faible du domaine : sa compromission donne accès à tous les comptes.
+
+S-DC-Inactive:
+  quoi: >-
+    Un contrôleur de domaine est toujours déclaré dans l'annuaire mais ne répond plus depuis longtemps.
+  exploitation: >-
+    Son compte et ses secrets restent valides ; un attaquant qui retrouve une copie de ce serveur
+    (sauvegarde, disque, VM archivée) en extrait la base AD complète.
+  consequence: >-
+    Il obtient les empreintes de tous les mots de passe du domaine. La réplication et la recherche de
+    DC sont aussi perturbées.
+
+S-DC-NotUpdated:
+  quoi: >-
+    Un ou plusieurs contrôleurs de domaine n'ont pas été redémarrés après une mise à jour depuis plus de 6 mois.
+  exploitation: >-
+    Des failles critiques corrigées depuis (Zerologon, noPac, PrintNightmare, Certifried) ont des
+    exploits publics qu'un attaquant lance en quelques minutes depuis n'importe quel poste.
+  consequence: >-
+    Un utilisateur sans privilège, voire un attaquant sans compte, peut devenir administrateur du domaine.
+
+S-DC-SubnetMissing:
+  quoi: >-
+    Des sous-réseaux utilisés par les machines ne sont pas déclarés dans « Sites et services Active Directory ».
+  exploitation: >-
+    Ce n'est pas une faille directement exploitable : les machines s'authentifient auprès d'un DC choisi
+    au hasard, parfois distant, ce qui complique la surveillance et l'analyse des journaux.
+  consequence: >-
+    Authentifications lentes, GPO appliquées de façon imprévisible et traces d'attaque réparties sur
+    des DC inattendus.
+
+S-DCRegistration:
+  quoi: >-
+    Un objet de contrôleur de domaine est enregistré de façon incohérente dans l'annuaire (objets
+    serveur, NTDS Settings ou compte machine qui ne correspondent pas).
+  exploitation: >-
+    Cette anomalie peut venir d'une erreur de manipulation, mais aussi de l'attaque DCShadow (Mimikatz) :
+    l'attaquant déclare un faux DC pour injecter des modifications sans laisser de journaux.
+  consequence: >-
+    En cas d'attaque, l'annuaire a pu être modifié discrètement (droits, SIDHistory, mots de passe)
+    sans qu'aucun événement de sécurité ne soit produit.
+
+S-DefaultOUChanged:
+  quoi: >-
+    Les nouveaux comptes utilisateurs ou ordinateurs ne sont plus créés dans les conteneurs par défaut
+    (Users, Computers) mais dans une OU choisie (commandes redirusr / redircmp).
+  exploitation: >-
+    C'est souvent un bon choix ; c'est un risque seulement si l'OU cible a des permissions trop larges
+    ou n'a pas les GPO de sécurité attendues.
+  consequence: >-
+    Les comptes créés automatiquement (jonction de poste, création par script) pourraient échapper aux
+    protections ou être contrôlés par des personnes non autorisées.
+
+S-DefenderASR:
+  quoi: >-
+    Les règles ASR (Attack Surface Reduction) de Microsoft Defender ne sont pas activées par GPO.
+    Elles bloquent des comportements typiques des logiciels malveillants.
+  exploitation: >-
+    Sans elles, une macro Office peut lancer PowerShell, un script téléchargé peut s'exécuter, et un
+    outil comme Mimikatz peut lire la mémoire de LSASS pour voler les mots de passe.
+  consequence: >-
+    Un simple document piégé suffit à prendre pied sur un poste puis à voler des identifiants pour
+    progresser dans le domaine.
+
+S-DesEnabled:
+  quoi: >-
+    Des comptes autorisent le chiffrement Kerberos DES (option USE_DES_KEY_ONLY), un algorithme cassable
+    en quelques heures.
+  exploitation: >-
+    L'attaquant demande un ticket chiffré en DES pour ce compte et retrouve la clé par force brute,
+    ce qui lui donne le secret du compte.
+  consequence: >-
+    Il peut ensuite s'authentifier comme ce compte ou forger des tickets pour le service correspondant.
+
+S-Duplicate:
+  quoi: >-
+    L'annuaire contient des objets en double, nommés « CNF: » ou « $DUPLICATE- », créés lors de conflits
+    de réplication.
+  exploitation: >-
+    Ces doublons ne sont généralement surveillés par personne ; un attaquant peut s'en servir pour masquer
+    un compte ou profiter de droits attribués au mauvais objet.
+  consequence: >-
+    Des comptes ou groupes fantômes peuvent garder des accès ; c'est aussi le signe d'un problème de
+    réplication à corriger.
+
+S-FirewallScript:
+  quoi: >-
+    Les moteurs de script Windows (wscript, cscript, mshta) peuvent se connecter librement à Internet.
+  exploitation: >-
+    Un fichier .js, .vbs ou .hta reçu par e-mail télécharge la suite du logiciel malveillant (rançongiciel,
+    outil de contrôle à distance) depuis un serveur de l'attaquant.
+  consequence: >-
+    Un clic sur une pièce jointe suffit à installer un accès à distance sur le poste, point de départ
+    de la compromission du domaine.
+
+S-FolderOptions:
+  quoi: >-
+    Les fichiers de script (.js, .jse, .vbs, .vbe, .wsf, .hta) sont exécutés par un double-clic au lieu
+    d'être ouverts dans un éditeur de texte.
+  exploitation: >-
+    L'attaquant envoie une pièce jointe ou un lien vers un fichier .js déguisé en facture ; l'utilisateur
+    croit l'ouvrir et l'exécute.
+  consequence: >-
+    Le code malveillant s'exécute avec les droits de l'utilisateur : vol d'identifiants, installation
+    d'un rançongiciel ou d'un accès à distance.
+
+S-FunctionalLevel1:
+  quoi: >-
+    Le niveau fonctionnel du domaine ou de la forêt est très ancien (Windows 2000 ou 2003).
+  exploitation: >-
+    Les protections modernes ne peuvent pas être activées : AES pour Kerberos, groupe Protected Users,
+    durcissements de Kerberos. Les attaques par RC4 (Kerberoasting) et par vol d'identifiants restent faciles.
+  consequence: >-
+    Le domaine reste exposé à des techniques anciennes que les versions récentes bloquent nativement.
+
+S-FunctionalLevel3:
+  quoi: >-
+    Le niveau fonctionnel est antérieur à Windows Server 2012 R2.
+  exploitation: >-
+    Le groupe Protected Users n'est pas appliqué par les DC et les politiques d'authentification ne sont
+    pas disponibles : les identifiants des administrateurs restent en cache et utilisables par NTLM.
+  consequence: >-
+    Le vol des mots de passe d'administrateurs (Mimikatz, pass-the-hash) reste plus facile qu'il ne
+    devrait l'être.
+
+S-FunctionalLevel4:
+  quoi: >-
+    Le niveau fonctionnel est antérieur à Windows Server 2016.
+  exploitation: >-
+    Certaines protections récentes manquent, comme la rotation automatique des secrets des comptes
+    à carte à puce ou la gestion des accès privilégiés temporaires (PAM).
+  consequence: >-
+    Le risque est surtout de ne pas pouvoir activer ces protections ; il n'y a pas d'attaque directe
+    liée à ce seul niveau.
+
+S-Inactive:
+  quoi: >-
+    Des comptes utilisateurs ne se sont pas connectés depuis longtemps mais sont toujours actifs :
+    anciens salariés, stagiaires, prestataires, comptes de test.
+  exploitation: >-
+    L'attaquant teste des mots de passe courants sur tous les comptes (password spraying) ou réutilise
+    des mots de passe fuités ; un compte oublié n'a souvent jamais changé de mot de passe.
+  consequence: >-
+    Il entre dans le domaine avec un compte légitime que personne ne surveille ; son activité passe inaperçue.
+
+S-JavaSchema:
+  quoi: >-
+    Le schéma contient l'extension Java (RFC 2713), qui permet de stocker des objets Java sérialisés dans l'annuaire.
+  exploitation: >-
+    Un attaquant qui peut écrire un tel objet fait exécuter du code par une application Java qui le lit
+    via JNDI/LDAP, sur le principe de l'attaque Log4Shell.
+  consequence: >-
+    Exécution de code sur les serveurs applicatifs Java qui interrogent l'annuaire.
+
+S-KerberosArmoring:
+  quoi: >-
+    Les postes clients n'utilisent pas le blindage Kerberos (FAST), qui chiffre les premiers échanges
+    d'authentification.
+  exploitation: >-
+    Un attaquant qui écoute le réseau capture les échanges Kerberos initiaux et tente de casser hors
+    ligne les mots de passe faibles.
+  consequence: >-
+    Les mots de passe faibles peuvent être retrouvés depuis le simple trafic réseau.
+
+S-KerberosArmoringDC:
+  quoi: >-
+    Les contrôleurs de domaine ne proposent pas le blindage Kerberos (FAST).
+  exploitation: >-
+    Même si les postes le demandent, les échanges Kerberos initiaux circulent sans cette protection
+    supplémentaire et peuvent être capturés.
+  consequence: >-
+    Les attaques hors ligne sur les mots de passe faibles restent possibles depuis le réseau.
+
+S-NoPreAuth:
+  quoi: >-
+    Des comptes ont l'option « Ne pas demander la pré-authentification Kerberos ».
+  exploitation: >-
+    Sans aucun mot de passe, l'attaquant demande au DC une réponse chiffrée avec le secret du compte
+    (AS-REP Roasting, avec Rubeus ou GetNPUsers.py) puis la casse hors ligne avec hashcat.
+  consequence: >-
+    Il obtient le mot de passe du compte et peut l'utiliser pour entrer dans le domaine.
+
+S-NoPreAuthAdmin:
+  quoi: >-
+    Des comptes administrateurs ont l'option « Ne pas demander la pré-authentification Kerberos ».
+  exploitation: >-
+    N'importe qui sur le réseau récupère une réponse chiffrée avec le mot de passe de l'administrateur
+    (AS-REP Roasting) et la casse hors ligne, sans jamais déclencher de verrouillage.
+  consequence: >-
+    Si le mot de passe est cassé, l'attaquant devient directement administrateur du domaine.
+
+S-OS-2000:
+  quoi: >-
+    Des ordinateurs tournent sous Windows 2000, sans correctif depuis 2010.
+  exploitation: >-
+    Des exploits publics et automatisés donnent l'exécution de code à distance sans identifiant.
+  consequence: >-
+    La machine devient un point d'entrée : l'attaquant y récupère les identifiants mis en cache et
+    rebondit vers le reste du domaine.
+
+S-OS-2003:
+  quoi: >-
+    Des serveurs tournent sous Windows Server 2003, sans correctif depuis 2015.
+  exploitation: >-
+    Ils sont vulnérables à MS17-010 (EternalBlue) et MS08-067, exploités par des vers comme WannaCry
+    et disponibles dans Metasploit.
+  consequence: >-
+    Exécution de code à distance en SYSTEM, vol des identifiants présents sur le serveur et propagation
+    au reste du réseau.
+
+S-OS-2008:
+  quoi: >-
+    Des serveurs tournent sous Windows Server 2008, sans correctifs publics depuis 2020.
+  exploitation: >-
+    Les failles publiées depuis (BlueKeep sur le Bureau à distance, failles SMB et d'impression)
+    restent ouvertes et ont des exploits publics.
+  consequence: >-
+    Le serveur peut être pris à distance, puis servir de rebond pour voler des identifiants d'administrateurs.
+
+S-OS-2012:
+  quoi: >-
+    Des serveurs tournent sous Windows Server 2012 ou 2012 R2, hors support depuis octobre 2023.
+  exploitation: >-
+    Les nouvelles failles ne sont plus corrigées sur ces serveurs ; elles le restent indéfiniment.
+  consequence: >-
+    Ces serveurs deviennent progressivement les points d'entrée les plus faciles du réseau.
+
+S-OS-NT:
+  quoi: >-
+    Des ordinateurs tournent encore sous Windows NT, un système des années 1990.
+  exploitation: >-
+    Aucune protection moderne : authentification LM/NTLMv1, failles réseau connues depuis 25 ans,
+    exploitables avec des outils anciens et largement disponibles.
+  consequence: >-
+    Compromission quasi immédiate de la machine, et récupération facile des empreintes de mots de passe
+    qui y transitent.
+
+S-OS-Vista:
+  quoi: >-
+    Des postes tournent sous Windows Vista, sans correctif depuis 2017.
+  exploitation: >-
+    Ils sont vulnérables à MS17-010 (EternalBlue) et à toutes les failles publiées depuis, avec des exploits publics.
+  consequence: >-
+    Le poste peut être pris à distance et servir à voler les identifiants des utilisateurs et
+    administrateurs qui s'y connectent.
+
+S-OS-W10:
+  quoi: >-
+    Des postes utilisent une version de Windows 10 ou 11 qui n'est plus supportée par Microsoft.
+  exploitation: >-
+    Les correctifs de sécurité mensuels ne sont plus publiés pour ces versions : les failles découvertes
+    ensuite restent ouvertes.
+  consequence: >-
+    Ces postes deviennent la cible la plus facile du parc pour un attaquant qui cherche un point d'entrée.
+
+S-OS-Win7:
+  quoi: >-
+    Des postes tournent sous Windows 7, sans correctif public depuis janvier 2020.
+  exploitation: >-
+    Les failles publiées depuis (BlueKeep, failles du noyau et du navigateur) ont des exploits publics.
+  consequence: >-
+    Un poste compromis permet de voler les identifiants mis en cache et de progresser dans le domaine.
+
+S-OS-Win8:
+  quoi: >-
+    Des postes tournent sous Windows 8 ou 8.1, sans correctif depuis janvier 2023.
+  exploitation: >-
+    Les failles publiées depuis cette date restent ouvertes et sont exploitables avec des outils publics.
+  consequence: >-
+    Ces postes servent de point d'entrée pour voler des identifiants et attaquer le reste du domaine.
+
+S-OS-XP:
+  quoi: >-
+    Des postes tournent sous Windows XP, sans correctif depuis 2014.
+  exploitation: >-
+    Ils sont vulnérables aux vers réseau comme WannaCry (MS17-010) et à MS08-067, exploitables sans
+    aucune action de l'utilisateur.
+  consequence: >-
+    Le poste est pris à distance en quelques secondes et peut propager un rançongiciel sur tout le réseau.
+
+S-OldNtlm:
+  quoi: >-
+    NTLMv1 et LM sont d'anciennes méthodes d'authentification Windows, conservées pour de vieux
+    équipements. Leur chiffrement est faible : l'empreinte du mot de passe qui circule sur le réseau
+    se casse en quelques heures, voire quelques minutes.
+  exploitation: >-
+    Depuis n'importe quel poste du réseau, l'attaquant force un serveur, voire un contrôleur de domaine,
+    à s'authentifier vers sa machine (coercition, avec PetitPotam ou PrinterBug). Il récupère
+    l'empreinte NTLMv1 avec Responder et la casse, ou la relaie vers un autre serveur.
+  consequence: >-
+    Si c'est le compte d'un contrôleur de domaine qui est capturé, l'attaquant peut extraire tous les
+    mots de passe du domaine (DCSync), ce qui lui en donne le contrôle total.
+
+S-PrimaryGroup:
+  quoi: >-
+    Des utilisateurs ont un groupe principal (primaryGroupID) différent de « Utilisateurs du domaine ».
+    Cette appartenance n'apparaît pas dans la liste des membres du groupe.
+  exploitation: >-
+    Un attaquant qui a pris le domaine rend un compte membre d'un groupe d'administration par ce biais :
+    la console et la plupart des scripts de revue ne le voient pas.
+  consequence: >-
+    Il garde un accès administrateur caché qui survit aux nettoyages des groupes (persistance).
+
+S-PwdLastSet-45:
+  quoi: >-
+    Des ordinateurs actifs n'ont pas changé leur mot de passe machine depuis plus de 45 jours, alors
+    que Windows le renouvelle normalement tous les 30 jours.
+  exploitation: >-
+    Un secret machine volé (sur le poste, dans une sauvegarde) reste valide longtemps ; l'attaquant peut
+    s'en servir pour forger des tickets de service (Silver Ticket) vers cette machine.
+  consequence: >-
+    Accès durable et discret à la machine en tant qu'administrateur. Un renouvellement bloqué peut aussi
+    révéler une GPO mal configurée ou une compromission.
+
+S-PwdLastSet-90:
+  quoi: >-
+    Des ordinateurs n'ont pas changé leur mot de passe machine depuis plus de 90 jours.
+  exploitation: >-
+    Un secret machine figé et volé permet de forger des tickets de service (Silver Ticket) ou de
+    s'authentifier comme la machine pendant des mois.
+  consequence: >-
+    Accès administrateur durable et discret à ces machines ; le blocage peut aussi venir d'une GPO
+    (DisablePasswordChange) ou d'une machine clonée.
+
+S-PwdLastSet-Cluster:
+  quoi: >-
+    Des comptes de cluster (objets CNO/VCO) n'ont pas changé de mot de passe depuis très longtemps.
+  exploitation: >-
+    Un secret de cluster volé reste valable des années ; l'attaquant l'utilise pour s'authentifier
+    comme le cluster ou forger des tickets vers ses services (souvent SQL Server ou fichiers).
+  consequence: >-
+    Accès durable aux données et services hébergés par le cluster.
+
+S-PwdLastSet-DC:
+  quoi: >-
+    Des contrôleurs de domaine ne renouvellent plus leur mot de passe machine.
+  exploitation: >-
+    Le secret d'un DC volé une fois (sauvegarde, attaque passée) reste utilisable : l'attaquant forge
+    des tickets de service vers le DC (Silver Ticket) ou réplique l'annuaire.
+  consequence: >-
+    Accès administrateur durable au contrôleur de domaine, donc au domaine entier.
+
+S-PwdNeverExpires:
+  quoi: >-
+    Des comptes ont l'option « Le mot de passe n'expire jamais ».
+  exploitation: >-
+    Un mot de passe qui a fuité (hameçonnage, réutilisation sur un site piraté, fichier partagé) il y a
+    des années est toujours valide ; l'attaquant le teste simplement.
+  consequence: >-
+    Il entre dans le domaine avec un compte légitime, parfois privilégié, sans éveiller de soupçon.
+
+S-PwdNotRequired:
+  quoi: >-
+    Des comptes ont le drapeau PASSWD_NOTREQD : la politique de mot de passe ne s'applique pas à eux
+    et un mot de passe vide est accepté.
+  exploitation: >-
+    L'attaquant liste ces comptes (simple requête LDAP) et tente une connexion avec un mot de passe vide.
+  consequence: >-
+    S'il réussit, il entre dans le domaine sans connaître aucun mot de passe.
+
+S-Reversible:
+  quoi: >-
+    Des comptes utilisateurs ont l'option « Stocker le mot de passe en utilisant un chiffrement réversible ».
+  exploitation: >-
+    Un attaquant qui obtient une copie de la base AD (DCSync avec Mimikatz ou secretsdump.py) lit ces
+    mots de passe en clair, sans avoir à les casser.
+  consequence: >-
+    Il les réutilise sur d'autres applications ou services où les utilisateurs ont le même mot de passe.
+
+S-SIDHistory:
+  quoi: >-
+    Des comptes ont encore un attribut SIDHistory, hérité d'une migration de domaine : ils gardent les
+    droits de leur ancien compte.
+  exploitation: >-
+    Un attaquant qui contrôle le domaine ajoute dans SIDHistory le SID d'un groupe d'administration
+    (Mimikatz « sid::add » ou DCShadow) : le compte devient administrateur sans être membre du groupe.
+  consequence: >-
+    Il garde des droits d'administration cachés, invisibles dans les listes de membres des groupes.
+
+S-SMB-v1:
+  quoi: >-
+    Le protocole de partage de fichiers SMBv1, vieux de plus de 30 ans, est activé sur les contrôleurs de domaine.
+  exploitation: >-
+    C'est le protocole exploité par EternalBlue (MS17-010), utilisé par WannaCry et NotPetya ;
+    il est aussi plus facile à intercepter et à relayer.
+  consequence: >-
+    Exécution de code à distance sur un DC non corrigé, ou propagation d'un rançongiciel à tout le réseau.
+
+S-TerminalServicesGPO:
+  quoi: >-
+    Les bonnes pratiques du Bureau à distance ne sont pas appliquées par GPO : sessions déconnectées
+    jamais fermées, redirections de lecteurs et presse-papiers non maîtrisées.
+  exploitation: >-
+    Un attaquant administrateur d'un serveur reprend la session RDP déconnectée d'un autre utilisateur
+    (détournement de session avec tscon) ou y vole ses identifiants en mémoire.
+  consequence: >-
+    Il récupère les droits d'un administrateur qui avait oublié de fermer sa session.
+
+S-Vuln-MS14-068:
+  quoi: >-
+    Un contrôleur de domaine n'a pas le correctif MS14-068, une faille de Kerberos de 2014.
+  exploitation: >-
+    Avec un simple compte utilisateur, l'attaquant fabrique un ticket Kerberos qui le déclare membre
+    des Admins du domaine (outils PyKEK ou goldenPac.py d'Impacket).
+  consequence: >-
+    Il devient administrateur du domaine en quelques secondes.
+
+S-Vuln-MS17_010:
+  quoi: >-
+    Un contrôleur de domaine n'a pas le correctif MS17-010, la faille SMBv1 dite EternalBlue.
+  exploitation: >-
+    Sans aucun compte, l'attaquant envoie des paquets SMB piégés (Metasploit, ou les vers WannaCry et NotPetya).
+  consequence: >-
+    Il exécute du code en SYSTEM sur le DC, ce qui lui donne le contrôle complet du domaine.
+
+S-WSUS-HTTP:
+  quoi: >-
+    Les postes récupèrent leurs mises à jour Windows auprès du serveur WSUS en HTTP, sans chiffrement.
+  exploitation: >-
+    Un attaquant sur le réseau intercepte les échanges (ARP spoofing, WPAD) et injecte une fausse mise
+    à jour avec des outils comme WSUSpect ou PyWSUS.
+  consequence: >-
+    Son programme s'exécute en SYSTEM sur les postes et serveurs qui se mettent à jour.
+
+S-WSUS-NoPinning:
+  quoi: >-
+    L'épinglage du certificat du serveur WSUS est désactivé : les postes acceptent tout certificat
+    reconnu par le magasin de l'utilisateur.
+  exploitation: >-
+    Un attaquant qui fait accepter son propre certificat se place entre le poste et WSUS et distribue
+    de fausses mises à jour.
+  consequence: >-
+    Exécution de code en SYSTEM sur les machines qui se mettent à jour.
+
+S-WSUS-UserProxy:
+  quoi: >-
+    Windows Update peut utiliser le proxy configuré par l'utilisateur pour joindre WSUS.
+  exploitation: >-
+    Un utilisateur sans privilège, ou un logiciel malveillant, définit un proxy qu'il contrôle et
+    injecte une fausse mise à jour (technique publiée en 2020).
+  consequence: >-
+    Il exécute du code en SYSTEM sur son poste : élévation de privilèges locale.

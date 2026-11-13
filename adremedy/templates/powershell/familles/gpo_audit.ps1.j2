@@ -30,7 +30,34 @@ Invoke-ADRemedyGpoRegistre -NomGpo $NomGpo -Gpo $gpo -Cle 'HKLM\SOFTWARE\Policie
 $gpo = Get-GPO -Name $NomGpo -Domain $script:Domaine.DNSRoot -ErrorAction SilentlyContinue
 if ($gpo) {
     $chemin = Get-ADRemedyCheminFichierGpo ([string]$gpo.Id) 'Machine\Microsoft\Windows NT\Audit\audit.csv'
-    if (Test-Path $chemin) { Write-ADRemedyInfo 'Un fichier audit.csv existe déjà dans cette GPO : il est conservé.' }
+    if (Test-Path $chemin) {
+        # Fichier existant : on vérifie chaque sous-catégorie attendue et on complète ce qui manque
+        # (les autres lignes du fichier sont conservées telles quelles).
+        $existantes = @(Get-Content -Path $chemin | Where-Object { $_.Trim() -ne '' })
+        $entete = $existantes | Select-Object -First 1
+        $corps = New-Object System.Collections.ArrayList
+        foreach ($l in @($existantes | Select-Object -Skip 1)) { [void]$corps.Add($l) }
+        $manques = @()
+        foreach ($a in $Audit) {
+            $index = -1
+            for ($i = 0; $i -lt $corps.Count; $i++) { if (([string]$corps[$i]).ToUpper().Contains(([string]$a.Guid).ToUpper())) { $index = $i; break } }
+            $actuelle = 0
+            if ($index -ge 0) { [int]::TryParse(((([string]$corps[$index]) -split ',')[-1]).Trim(), [ref]$actuelle) | Out-Null }
+            if (($actuelle -band [int]$a.Valeur) -eq [int]$a.Valeur) { continue }
+            $voulue = $actuelle -bor [int]$a.Valeur
+            $ligne = ',System,{0},{1},{2},,{3}' -f $a.Nom, $a.Guid, $Libelles[$voulue], $voulue
+            if ($index -ge 0) { $corps[$index] = $ligne } else { [void]$corps.Add($ligne) }
+            $manques += ('{0} : {1}' -f $a.Nom, $Libelles[[int]$a.Valeur])
+        }
+        if ($manques.Count -eq 0) {
+            Write-ADRemedyConforme -Cible $NomGpo -Action 'audit.csv contient déjà toutes les sous-catégories attendues'
+        } else {
+            foreach ($m in $manques) { Write-ADRemedyConstat $NomGpo "audit.csv : manque $m" }
+            $nouveau = [Text.Encoding]::ASCII.GetBytes(((@($entete) + @($corps)) -join "`r`n") + "`r`n")
+            Invoke-ADRemedyFichierSysvol -Chemin $chemin -NouveauContenu $nouveau -GpoId ([string]$gpo.Id) `
+                -Action ("Compléter la stratégie d'audit ({0} sous-catégorie(s))" -f $manques.Count) -Cible $NomGpo
+        }
+    }
     else { Invoke-ADRemedyNouveauFichierSysvol -Chemin $chemin -Contenu $contenu -GpoId ([string]$gpo.Id) -Action 'Écrire la stratégie d''audit (audit.csv)' -Cible $NomGpo }
     Add-ADRemedyGpoExtension -GpoId ([string]$gpo.Id) -Extension '[{F3CCC681-B74C-4060-9F26-CD84525DCA2A}{0F3F3735-573D-9804-99E4-AB2A69BA5FD4}]'
 } else {

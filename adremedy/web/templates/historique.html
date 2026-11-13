@@ -1,0 +1,35 @@
+{% extends 'base.html' %}
+{% block titre %}Historique{% endblock %}
+{% block contenu %}
+<h1 class="titre-page">Historique des scans</h1>
+<p class="intro__texte">Chaque rapport PingCastle déposé est conservé sur ce poste, classé par domaine. Déposez un nouveau rapport du même domaine après vos corrections : ADRemedy met le plan à jour et montre les failles corrigées, les nouvelles et l'évolution du score.</p>
+
+{% if not domaines %}
+<section class="carte">
+  <p class="vide">Aucun scan enregistré pour l'instant. <a href="{{ url_for('site.accueil') }}">Analysez un premier rapport</a> : il apparaîtra ici.</p>
+</section>
+{% else %}
+<section class="carte" aria-labelledby="dom-titre">
+  <h2 id="dom-titre">{{ domaines|length }} domaine{{ 's' if domaines|length > 1 }}</h2>
+  <div class="tableau-defilant">
+  <table class="tableau">
+    <thead><tr><th scope="col">Domaine</th><th scope="col">Scans</th><th scope="col">Premier scan</th><th scope="col">Dernier scan</th><th scope="col">Score global</th><th scope="col">Failles ouvertes</th></tr></thead>
+    <tbody>
+    {% for d in domaines %}
+      {% set ecart = d.dernier.scores.global - d.premier.scores.global %}
+      <tr>
+        <th scope="row"><a class="mono" href="{{ url_for('site.historique_domaine', cle=d.cle) }}">{{ d.domaine }}</a></th>
+        <td>{{ d.nb_scans }}</td>
+        <td>{{ d.premier.date.strftime('%d/%m/%Y') }}</td>
+        <td>{{ d.dernier.date.strftime('%d/%m/%Y %H:%M') }}</td>
+        <td>{{ d.dernier.scores.global }}/100{% if d.nb_scans > 1 %} <span class="{{ 'gain' if ecart < 0 else ('perte' if ecart > 0 else 'discret') }}">({{ '%+d'|format(ecart) if ecart else '=' }} depuis le début)</span>{% endif %}</td>
+        <td>{{ d.dernier.nb_regles }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+<p class="discret">Emplacement : dossier <span class="mono">ADRemedy\historique</span> de votre profil Windows (<span class="mono">%LOCALAPPDATA%</span>). Les rapports y sont conservés tels quels.</p>
+{% endblock %}

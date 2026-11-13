@@ -12,6 +12,24 @@
 </section>
 {% endif %}
 
+{% if evolution %}
+<section class="carte" aria-labelledby="evo-titre">
+  <h2 id="evo-titre">Depuis le scan du {{ precedent.date.strftime('%d/%m/%Y %H:%M') }}</h2>
+  {% set g = evolution.scores[0] %}
+  <p class="evolution">Score global : {{ g.avant }} → <strong>{{ g.apres }}</strong>
+    <span class="{{ 'gain' if g.ecart < 0 else ('perte' if g.ecart > 0 else 'discret') }}">{% if g.ecart < 0 %}({{ g.ecart }}, amélioration){% elif g.ecart > 0 %}(+{{ g.ecart }}, dégradation){% else %}(inchangé){% endif %}</span></p>
+  <ul>
+    <li><strong class="gain">{{ evolution.corrigees|length }}</strong> faille{{ 's' if evolution.corrigees|length > 1 }} corrigée{{ 's' if evolution.corrigees|length > 1 }}{% if evolution.corrigees %} : {% for l in evolution.corrigees %}<span class="mono">{{ l.risk_id }}</span>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</li>
+    <li><strong class="{{ 'perte' if evolution.nouvelles }}">{{ evolution.nouvelles|length }}</strong> nouvelle{{ 's' if evolution.nouvelles|length > 1 }}{% if evolution.nouvelles %} : {% for l in evolution.nouvelles %}<span class="mono">{{ l.risk_id }}</span>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</li>
+    <li><strong>{{ evolution.persistantes|length }}</strong> toujours ouverte{{ 's' if evolution.persistantes|length > 1 }} : elles restent dans le plan ci-dessous, avec leurs scripts à jour.</li>
+  </ul>
+  <p class="actions-ligne"><a class="bouton bouton--secondaire" href="{{ url_for('site.historique_evolution', cle=cle_domaine, id_scan=analyse.id_scan) }}">Détail des changements</a>
+    <a class="bouton bouton--secondaire" href="{{ url_for('site.historique_domaine', cle=cle_domaine) }}">Historique du domaine ({{ nb_scans }} scans)</a></p>
+</section>
+{% elif nb_scans == 1 %}
+<p class="alerte alerte--info">Premier scan enregistré pour <span class="mono">{{ rapport.domain.fqdn }}</span>. Après vos corrections, relancez PingCastle et déposez le nouveau rapport : ADRemedy affichera ici les failles corrigées et l'évolution du score.</p>
+{% endif %}
+
 <div class="grille-synthese">
   <section class="carte" aria-labelledby="score-titre">
     <h2 id="score-titre">Score global</h2>

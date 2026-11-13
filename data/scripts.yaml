@@ -347,6 +347,7 @@ regles:
       - {Nom: 'Audit Sensitive Privilege Use', Guid: '{0CCE9228-69AE-11D9-BED3-505054503030}', Valeur: 3}
       - {Nom: 'Audit Security System Extension', Guid: '{0CCE9211-69AE-11D9-BED3-505054503030}', Valeur: 1}
       - {Nom: 'Audit Process Creation', Guid: '{0CCE922B-69AE-11D9-BED3-505054503030}', Valeur: 1}
+      - {Nom: 'Audit DPAPI Activity', Guid: '{0CCE922D-69AE-11D9-BED3-505054503030}', Valeur: 1}
 
   # ---------------------------------------------------------------- gpo_droits
   P-LoginDCEveryone: {strategie: retirer_larges, privileges: [SeInteractiveLogonRight, SeRemoteInteractiveLogonRight]}

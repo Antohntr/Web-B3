@@ -290,6 +290,7 @@ def generer_script(action: PlannedAction, report: Optional[AuditReport] = None) 
         "cfg": cfg_regle,
         "libelles": {k: LABELS[getattr(fiche, k)] for k in ("gravite", "impact", "effort", "mode")},
         "irreversible": bool(cfg_regle.get("irreversible", False)),
+        "droits": config["prerequis"]["familles"][fiche.famille]["droits"],
         "semaine": SEMAINES[action.semaine][0] if report is not None else "",
         "justification": action.justification if report is not None else "",
         "constat": rule.rationale,

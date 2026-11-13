@@ -165,6 +165,7 @@ code, pre, .mono { font-family: var(--mono); font-size: .92em; }
 .trajectoire__barre--moyenne { fill: var(--n-moyenne); }
 .trajectoire__barre--faible { fill: var(--n-faible); }
 .trajectoire__barre--parfait { fill: var(--n-parfait); }
+.historique__date { font: 400 11px var(--police); fill: var(--discret); }
 .trajectoire__valeur { font: 700 13px var(--police); fill: var(--encre); }
 .trajectoire__legende { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); max-width: 640px; text-align: center; font-size: .9rem; margin: 6px 0 10px; }
 .trajectoire__legende li { margin: 0; }
@@ -235,6 +236,12 @@ code, pre, .mono { font-family: var(--mono); font-size: .92em; }
 .tete-action__sur { color: var(--discret); margin-bottom: 4px; }
 .fiche > section { background: var(--surface); border: 1px solid var(--bordure); border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
 .fiche > section.alerte { background: var(--attention-fond); border-color: var(--attention-bord); }
+.comprendre__resume { font-weight: 600; color: var(--encre); }
+.comprendre { margin: 12px 0 0; display: grid; gap: 12px; }
+.comprendre__bloc { border-left: 4px solid var(--accent); background: var(--accent-pale); border-radius: 0 6px 6px 0; padding: 10px 14px; }
+.comprendre__bloc--consequence { border-left-color: var(--n-critique); background: #fdf0f0; }
+.comprendre dt { font-weight: 700; color: var(--encre); margin-bottom: 4px; }
+.comprendre dd { margin: 0; }
 .constat p.mono { background: #f3f4f6; border-radius: 6px; padding: 10px 12px; word-break: break-word; }
 .objets { list-style: none; padding: 0; margin: 0; max-height: 380px; overflow: auto; border: 1px solid var(--bordure); border-radius: 6px; }
 .objets li { padding: 6px 10px; border-bottom: 1px solid #edf0f3; margin: 0; word-break: break-all; font-size: .85rem; }

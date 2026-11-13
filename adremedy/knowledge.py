@@ -8,9 +8,10 @@ frappe dans un fichier YAML est détectée immédiatement (et par les tests).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
+from typing import Optional
 
 import yaml
 
@@ -36,6 +37,14 @@ class KnowledgeError(ValueError):
 
 
 @dataclass(frozen=True)
+class Explication:
+    """Explication détaillée d'une faille (data/explications.yaml)."""
+    quoi: str            # ce que c'est
+    exploitation: str    # comment un attaquant l'exploite
+    consequence: str     # ce qu'il obtient
+
+
+@dataclass(frozen=True)
 class Remediation:
     risk_id: str
     titre: str
@@ -50,6 +59,7 @@ class Remediation:
     precautions: tuple[str, ...] = ()
     projet: bool = False
     depend_de: tuple[str, ...] = field(default_factory=tuple)
+    explication: Optional[Explication] = None
 
 
 def _validate(risk_id: str, raw: dict, source: str) -> Remediation:
@@ -84,6 +94,21 @@ def _validate(risk_id: str, raw: dict, source: str) -> Remediation:
     )
 
 
+def _charger_explications(chemin: Path) -> Optional[dict[str, Explication]]:
+    """Explications détaillées (facultatives : None si le fichier n'existe pas)."""
+    if not chemin.is_file():
+        return None
+    with open(chemin, encoding="utf-8") as fh:
+        brut = yaml.safe_load(fh) or {}
+    resultat = {}
+    for risk_id, e in brut.items():
+        if not isinstance(e, dict) or set(e) != {"quoi", "exploitation", "consequence"} \
+                or not all(isinstance(v, str) and v.strip() for v in e.values()):
+            raise KnowledgeError(f"explications.yaml / {risk_id} : attendu quoi, exploitation et consequence (texte non vide).")
+        resultat[risk_id] = Explication(*(" ".join(e[k].split()) for k in ("quoi", "exploitation", "consequence")))
+    return resultat
+
+
 @lru_cache(maxsize=1)
 def load_knowledge(directory: Path = KNOWLEDGE_DIR) -> dict[str, Remediation]:
     """Charge toutes les fiches. yaml.safe_load : aucun objet Python arbitraire n'est construit."""
@@ -95,6 +120,12 @@ def load_knowledge(directory: Path = KNOWLEDGE_DIR) -> dict[str, Remediation]:
             if risk_id in fiches:
                 raise KnowledgeError(f"{path.name} / {risk_id} : fiche en double.")
             fiches[risk_id] = _validate(risk_id, raw, path.name)
+    explications = _charger_explications(directory.parent / "explications.yaml")
+    if explications is not None:
+        manquantes = sorted(set(fiches) - set(explications))
+        if manquantes:
+            raise KnowledgeError(f"explications.yaml : explication manquante pour {manquantes[:10]}.")
+        fiches = {rid: replace(f, explication=explications[rid]) for rid, f in fiches.items()}
     for fiche in fiches.values():
         for dep in fiche.depend_de:
             if dep not in fiches:

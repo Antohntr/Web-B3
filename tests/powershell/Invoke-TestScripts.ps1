@@ -28,6 +28,8 @@ foreach ($m in @('ActiveDirectory', 'GroupPolicy', 'DnsServer', 'LAPS', 'WebAdmi
     Set-Content -Path (Join-Path $d "$m.psm1") -Value '# module factice pour les tests'
 }
 $env:PSModulePath = $modules + [IO.Path]::PathSeparator + $env:PSModulePath
+# Le faux AD ne fournit pas de jeton Windows : le contrôle des droits est désactivé pendant les tests.
+$env:ADREMEDY_SANS_CONTROLE_DROITS = '1'
 Import-Module (Join-Path $ici 'MockAD.psm1') -Force -DisableNameChecking
 
 function Get-Etat {

@@ -51,3 +51,17 @@
   <figcaption class="discret">Objectif si toutes les actions de chaque semaine sont réalisées, pas une garantie : PingCastle recalculera le score lors du prochain audit. Les projets structurants ne sont pas comptés.</figcaption>
 </figure>
 {%- endmacro %}
+
+{% macro comprendre(f, id_titre) -%}
+<section aria-labelledby="{{ id_titre }}">
+  <h2 id="{{ id_titre }}">Comprendre la faille</h2>
+  <p class="comprendre__resume">{{ f.danger }}</p>
+  {% if f.explication %}
+  <dl class="comprendre">
+    <div class="comprendre__bloc"><dt>Ce que c'est</dt><dd>{{ f.explication.quoi }}</dd></div>
+    <div class="comprendre__bloc"><dt>Comment un attaquant l'exploite</dt><dd>{{ f.explication.exploitation }}</dd></div>
+    <div class="comprendre__bloc comprendre__bloc--consequence"><dt>Ce qu'il obtient</dt><dd>{{ f.explication.consequence }}</dd></div>
+  </dl>
+  {% endif %}
+</section>
+{%- endmacro %}

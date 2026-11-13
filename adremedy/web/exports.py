@@ -152,6 +152,11 @@ def rapport_pdf(plan: RemediationPlan) -> bytes:
         if a.rule.rationale:
             bloc.append(Paragraph("<b>Constat PingCastle :</b> " + _t(a.rule.rationale), st["texte"]))
         bloc.append(Paragraph("<b>Pourquoi c'est dangereux :</b> " + _t(f.danger), st["texte"]))
+        if f.explication:
+            for libelle, texte in (("Ce que c'est", f.explication.quoi),
+                                   ("Comment un attaquant l'exploite", f.explication.exploitation),
+                                   ("Ce qu'il obtient", f.explication.consequence)):
+                bloc.append(Paragraph(f"<b>{libelle} :</b> " + _t(texte), st["texte"]))
         h.append(KeepTogether(bloc))
         if a.rule.details:
             h.append(Paragraph(_t(f"Objets signalés ({len(a.rule.details)}) :"), st["texte"]))

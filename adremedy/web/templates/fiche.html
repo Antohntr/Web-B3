@@ -11,7 +11,7 @@
 <div class="grille-plan">
   <div class="fiche">
     {% if info.rationale %}<section><h2>Constat PingCastle</h2><p class="mono">{{ info.rationale }}</p></section>{% endif %}
-    <section><h2>Pourquoi c'est dangereux</h2><p>{{ f.danger }}</p></section>
+    {{ m.comprendre(f, 'danger-titre') }}
     <section><h2>Étapes de remédiation</h2><ol class="liste-etapes">{% for e in f.actions %}<li>{{ e }}</li>{% endfor %}</ol></section>
     {% if f.precautions %}<section class="alerte alerte--attention"><h2>Précautions</h2><ul>{% for p in f.precautions %}<li>{{ p }}</li>{% endfor %}</ul></section>{% endif %}
     {% if f.depend_de %}<section><h2>À traiter avant</h2><ul>{% for d in f.depend_de %}<li><a class="mono" href="{{ url_for('site.fiche', risk_id=d) }}">{{ d }}</a></li>{% endfor %}</ul></section>{% endif %}

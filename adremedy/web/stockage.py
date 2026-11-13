@@ -26,6 +26,8 @@ from ..scoring import RemediationPlan
 class Analyse:
     plan: RemediationPlan
     nom_fichier: str
+    domaine: str = ""          # domaine dans l'historique (vide : rapport de démonstration)
+    id_scan: str = ""          # identifiant du scan dans l'historique
     cree: float = field(default_factory=time.time)
     vu: float = field(default_factory=time.time)
     _scripts: Optional[list[ScriptGenere]] = None

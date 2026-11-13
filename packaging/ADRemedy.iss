@@ -1,6 +1,6 @@
 ﻿; Installateur Windows d'ADRemedy (Inno Setup 6).
 ; Construit par packaging\Construire-Application.ps1 après PyInstaller :
-;   ISCC.exe /DVersion=0.5.0 packaging\ADRemedy.iss
+;   ISCC.exe /DVersion=0.6.0 packaging\ADRemedy.iss
 ; Résultat : dist\ADRemedy-<version>-installation.exe
 ;
 ; Installation PAR UTILISATEUR (sans droits administrateur) dans

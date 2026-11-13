@@ -11,7 +11,7 @@ $script:DossierRegle = Join-Path $DossierJournaux $RegleFichier
 $script:Journal      = Join-Path $script:DossierRegle ($script:Horodatage + '_journal.csv')
 $script:FichierSauvegarde = Join-Path $script:DossierRegle ($script:Horodatage + '_sauvegarde.json')
 $script:Elements     = New-Object System.Collections.Generic.List[object]
-$script:Compteurs    = @{ Constat = 0; Simule = 0; Applique = 0; Ignore = 0; Erreur = 0 }
+$script:Compteurs    = @{ Constat = 0; Conforme = 0; Simule = 0; Applique = 0; Ignore = 0; Erreur = 0 }
 $script:Domaine      = $null
 $script:ParamServeur = @{}
 if ($Serveur) { $script:ParamServeur = @{ Server = $Serveur } }
@@ -28,10 +28,11 @@ function Write-ADRemedyInfo([string]$Texte) { Write-Host "    $Texte" -Foregroun
 function Write-ADRemedyAlerte([string]$Texte) { Write-Host "  [!] $Texte" -ForegroundColor Yellow }
 
 function Write-ADRemedyLog {
-    <# Écrit une ligne dans le journal CSV et à l'écran. Resultat : Constat, Simulé, Appliqué, Ignoré, Erreur. #>
+    <# Écrit une ligne dans le journal CSV et à l'écran.
+       Resultat : Constat (écart trouvé), Conforme (déjà en place), Simulé, Appliqué, Ignoré, Erreur. #>
     param([string]$Cible, [string]$Action, [string]$Resultat, [string]$Message = '')
-    $couleurs = @{ 'Constat' = 'White'; 'Simulé' = 'Yellow'; 'Appliqué' = 'Green'; 'Ignoré' = 'DarkGray'; 'Erreur' = 'Red' }
-    $cle = @{ 'Constat' = 'Constat'; 'Simulé' = 'Simule'; 'Appliqué' = 'Applique'; 'Ignoré' = 'Ignore'; 'Erreur' = 'Erreur' }[$Resultat]
+    $couleurs = @{ 'Constat' = 'White'; 'Conforme' = 'DarkGreen'; 'Simulé' = 'Yellow'; 'Appliqué' = 'Green'; 'Ignoré' = 'DarkGray'; 'Erreur' = 'Red' }
+    $cle = @{ 'Constat' = 'Constat'; 'Conforme' = 'Conforme'; 'Simulé' = 'Simule'; 'Appliqué' = 'Applique'; 'Ignoré' = 'Ignore'; 'Erreur' = 'Erreur' }[$Resultat]
     if ($cle) { $script:Compteurs[$cle]++ }
     $ligne = "  [{0,-8}] {1} — {2}" -f $Resultat, $Cible, $Action
     if ($Message) { $ligne += " ($Message)" }
@@ -96,6 +97,11 @@ function Invoke-ADRemedyAction {
 
 function Write-ADRemedyConstat([string]$Cible, [string]$Message) {
     Write-ADRemedyLog -Cible $Cible -Action 'Constat' -Resultat 'Constat' -Message $Message
+}
+
+function Write-ADRemedyConforme([string]$Cible, [string]$Action) {
+    <# Élément déjà dans l'état attendu : rien à modifier. #>
+    Write-ADRemedyLog -Cible $Cible -Action $Action -Resultat 'Conforme'
 }
 
 function Export-ADRemedyInventaire {
@@ -164,8 +170,78 @@ function Confirm-ADRemedyExecution {
     }
 }
 
+function Stop-ADRemedyDroits([string[]]$Lignes) {
+    Write-Host ''
+    foreach ($l in $Lignes) { Write-Host "  [X] $l" -ForegroundColor Red }
+    Write-Host '      Aucune modification n''a été faite.' -ForegroundColor Red
+    exit 3
+}
+
+function Assert-ADRemedyDroits {
+    <#
+    Vérifie AVANT toute modification que la session a les droits exigés par la règle
+    ($RegleDroits, issu de data/prerequis.yaml : 'domaine' = Admins du domaine, 'foret' =
+    Administrateurs de l'entreprise, 'lecture' = diagnostic seul). Les groupes sont reconnus par leur SID (indépendant de la langue).
+    En simulation, un simple avertissement est affiché.
+    #>
+    if ($RegleDroits -eq 'lecture' -or $env:ADREMEDY_SANS_CONTROLE_DROITS -eq '1') { return }
+    if (-not $script:Domaine) { return }
+    if ([Environment]::OSVersion.Platform -ne 'Win32NT') { return }
+    $sidRacine = $script:DomaineSid
+    try {
+        $foret = Get-ADForest @script:ParamServeur
+        if ([string]$foret.RootDomain -ne [string]$script:Domaine.DNSRoot) {
+            $sidRacine = [string](Get-ADDomain -Identity $foret.RootDomain -Server $foret.RootDomain).DomainSID.Value
+        }
+    } catch { Write-Verbose 'domaine racine de la forêt non résolu' }
+    if ($RegleDroits -eq 'foret') {
+        $requis = @("$sidRacine-519")
+        $libelle = 'Administrateurs de l''entreprise (Enterprise Admins)'
+    } else {
+        $requis = @("$($script:DomaineSid)-512", "$sidRacine-519")
+        $libelle = 'Admins du domaine (Domain Admins) ou Administrateurs de l''entreprise'
+    }
+    $jeton = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $actifs = @($jeton.Groups | ForEach-Object { $_.Value })
+    if (@($requis | Where-Object { $actifs -contains $_ }).Count -gt 0) { return }
+
+    $estDc = $false
+    try { $estDc = ([int](Get-CimInstance -ClassName Win32_ComputerSystem -Verbose:$false).DomainRole -ge 4) } catch { Write-Verbose 'rôle de la machine inconnu' }
+    $refuses = @($jeton.Claims | Where-Object { $_.Type -eq [Security.Claims.ClaimTypes]::DenyOnlySid } | ForEach-Object { $_.Value })
+    if (@($requis | Where-Object { $refuses -contains $_ }).Count -gt 0) {
+        # Groupe présent mais filtré par le contrôle de compte (UAC). Depuis un poste d'administration,
+        # LDAP et SYSVOL utilisent le ticket Kerberos complet : pas de blocage. Sur un DC, si.
+        if (-not $estDc) { return }
+        $message = @("Console PowerShell non élevée : sur un contrôleur de domaine, vos droits de « $libelle » sont désactivés.",
+                     'Relancez PowerShell avec « Exécuter en tant qu''administrateur », puis ce script.')
+    } else {
+        $membre = $false
+        foreach ($sid in $requis) {
+            try {
+                $parametres = @{}
+                if ($sid -like "$sidRacine-*" -and $sidRacine -ne $script:DomaineSid) { $parametres = @{ Server = [string]$foret.RootDomain } } else { $parametres = $script:ParamServeur }
+                if (@(Get-ADGroupMember -Identity $sid -Recursive @parametres | Where-Object { [string]$_.SID.Value -eq [string]$jeton.User.Value }).Count -gt 0) { $membre = $true }
+            } catch { Write-Verbose "membres de $sid illisibles" }
+        }
+        if ($membre) {
+            $message = @("Votre compte a été ajouté à « $libelle » après l'ouverture de votre session Windows : ce droit n'est pas encore actif.",
+                         'Fermez la session Windows, rouvrez-la, puis relancez ce script.')
+        } else {
+            $message = @("Droits insuffisants : la règle $RegleId exige d'être membre de « $libelle ».",
+                         "Compte actuel : $($jeton.Name). Lancez le script avec un compte membre de ce groupe.")
+        }
+    }
+    if ($script:Simulation) {
+        Write-ADRemedyAlerte 'Droits : en exécution, ce script s''arrêterait avant toute modification.'
+        foreach ($l in $message) { Write-ADRemedyAlerte $l }
+        return
+    }
+    Stop-ADRemedyDroits $message
+}
+
 function Complete-ADRemedy {
-    if (-not $script:Simulation -and $script:Elements.Count -gt 0) {
+    # La sauvegarde n'a de sens que si au moins une modification a réellement été appliquée.
+    if (-not $script:Simulation -and $script:Elements.Count -gt 0 -and $script:Compteurs.Applique -gt 0) {
         $contenu = [pscustomobject]@{
             Regle     = $RegleId
             Date      = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
@@ -176,11 +252,17 @@ function Complete-ADRemedy {
         $contenu | ConvertTo-Json -Depth 10 | Set-Content -Path $script:FichierSauvegarde -Encoding UTF8
         Write-Host ''
         Write-Host "Sauvegarde de l'état d'origine : $script:FichierSauvegarde" -ForegroundColor Green
+        if ($RegleIrreversible) {
+            Write-Host 'Retour arrière : partiel — les actions irréversibles de cette règle ne peuvent pas être annulées.' -ForegroundColor Yellow
+        }
         Write-Host "Retour arrière : .\$RegleFichierScript -Restaurer `"$script:FichierSauvegarde`" -Executer" -ForegroundColor Green
     }
     $c = $script:Compteurs
     Write-ADRemedyTitre 'Synthèse'
-    Write-Host ("  Constats : {0} · Simulées : {1} · Appliquées : {2} · Ignorées : {3} · Erreurs : {4}" -f $c.Constat, $c.Simule, $c.Applique, $c.Ignore, $c.Erreur)
+    Write-Host ("  Constats : {0} · Conformes : {1} · Simulées : {2} · Appliquées : {3} · Ignorées : {4} · Erreurs : {5}" -f $c.Constat, $c.Conforme, $c.Simule, $c.Applique, $c.Ignore, $c.Erreur)
+    if ($c.Conforme -gt 0 -and ($c.Constat + $c.Simule + $c.Applique + $c.Ignore + $c.Erreur) -eq 0) {
+        Write-Host '  Rien à faire : la correction est déjà en place.' -ForegroundColor Green
+    }
     if ($script:Simulation -and $c.Simule -gt 0) {
         Write-Host "  Relancez avec -Executer pour appliquer ces $($c.Simule) modification(s)." -ForegroundColor Yellow
     }
@@ -488,13 +570,82 @@ function Get-ADRemedyGpo {
     return (Get-GPO -Name $Nom -Domain $script:Domaine.DNSRoot -ErrorAction SilentlyContinue)
 }
 
-function Invoke-ADRemedyGpoRegistre {
-    <# Définit une valeur de registre dans une GPO (avec sauvegarde de la valeur précédente). #>
+# Valeurs de registre qui sont des « options de sécurité » (Paramètres de sécurité >
+# Stratégies locales > Options de sécurité). La console GPO les enregistre dans le modèle
+# de sécurité GptTmpl.inf, et c'est là que PingCastle les lit : les écrire dans
+# Registry.pol les appliquerait aux postes sans que l'audit ne les voie.
+$script:OptionsSecurite = '^HKLM\\SYSTEM\\CurrentControlSet\\(' + (@(
+    'Control\\Lsa\\(RestrictAnonymous|RestrictAnonymousSAM|NoLMHash|LimitBlankPasswordUse|LmCompatibilityLevel|SCENoApplyLegacyAuditPolicy|EveryoneIncludesAnonymous|ForceGuest|CrashOnAuditFail|DisableDomainCreds)',
+    'Control\\Lsa\\MSV1_0\\(RestrictSendingNTLMTraffic|RestrictReceivingNTLMTraffic|AuditReceivingNTLMTraffic|NTLMMinClientSec|NTLMMinServerSec)',
+    'Services\\Netlogon\\Parameters\\(RefusePasswordChange|DisablePasswordChange|MaximumPasswordAge|RequireSignOrSeal|SealSecureChannel|SignSecureChannel|RequireStrongKey)',
+    'Services\\LDAP\\LDAPClientIntegrity',
+    'Services\\LanmanServer\\Parameters\\(EnableSecuritySignature|RequireSecuritySignature|RestrictNullSessAccess|EnableForcedLogOff)',
+    'Services\\LanmanWorkstation\\Parameters\\(EnableSecuritySignature|RequireSecuritySignature|EnablePlainTextPassword)',
+    'Services\\NTDS\\Parameters\\(LDAPServerIntegrity|LdapEnforceChannelBinding)'
+) -join '|') + ')$'
+$script:ExtensionSecurite = '[{827D319E-6EAC-11D2-A4EA-00C04F79F83A}{803E14A0-B4FB-11D0-A0D0-00A0C90F574B}]'
+
+function Test-ADRemedyOptionSecurite([string]$Cle, [string]$Nom) {
+    return ("$Cle\$Nom" -match $script:OptionsSecurite)
+}
+
+function Invoke-ADRemedyGpoOptionSecurite {
+    <# Définit une option de sécurité dans le modèle de sécurité (GptTmpl.inf, section [Registry Values]) d'une GPO. #>
     param([string]$NomGpo, $Gpo, [string]$Cle, [string]$Nom, [string]$Type, $Valeur)
+    $codes = @{ 'String' = 1; 'ExpandString' = 2; 'Binary' = 3; 'DWord' = 4; 'MultiString' = 7 }
+    $cleInf = ($Cle -replace '^HKLM\\', 'MACHINE\') + '\' + $Nom
+    $texte = [string]$Valeur
+    if ($Type -in @('String', 'ExpandString')) { $texte = '"' + $texte + '"' }
+    $ligneAttendue = '{0}={1},{2}' -f $cleInf, $codes[$Type], $texte
+    $cible = "$NomGpo : $Cle\$Nom"
+    $action = "Définir à $Valeur ($Type, option de sécurité)"
+    if (-not $Gpo) { Write-ADRemedyLog -Cible $cible -Action $action -Resultat 'Simulé'; return }
+    $id = [string]$Gpo.Id
+    $chemin = Get-ADRemedyCheminFichierGpo $id 'Machine\Microsoft\Windows NT\SecEdit\GptTmpl.inf'
+    if (Test-Path $chemin) {
+        $sections = Read-ADRemedyGptTmpl $chemin
+        $existantes = @()
+        if ($sections.Contains('Registry Values')) {
+            $existantes = @($sections['Registry Values'] | Where-Object { ($_ -split '=', 2)[0].Trim() -eq $cleInf })
+        }
+        if ($existantes.Count -eq 1) {
+            $actuelle = ((($existantes[0] -split '=', 2)[1]) -replace '^\d+,', '').Trim('"')
+            if ($actuelle -eq [string]$Valeur) {
+                Write-ADRemedyConforme -Cible $cible -Action "Déjà à $Valeur (option de sécurité)"
+                Add-ADRemedyGpoExtension -GpoId $id -Extension $script:ExtensionSecurite
+                return
+            }
+        }
+        $lignes = New-Object System.Collections.ArrayList
+        if ($sections.Contains('Registry Values')) {
+            foreach ($l in $sections['Registry Values']) { if (($l -split '=', 2)[0].Trim() -ne $cleInf) { [void]$lignes.Add($l) } }
+        }
+        [void]$lignes.Add($ligneAttendue)
+        $sections['Registry Values'] = $lignes
+        Invoke-ADRemedyFichierSysvol -Chemin $chemin -NouveauContenu (ConvertTo-ADRemedyOctetsGptTmpl $sections) -GpoId $id -Action $action -Cible $cible
+    } else {
+        $sections = [ordered]@{
+            'Unicode'         = @('Unicode=yes')
+            'Registry Values' = @($ligneAttendue)
+            'Version'         = @('signature="$CHICAGO$"', 'Revision=1')
+        }
+        Invoke-ADRemedyNouveauFichierSysvol -Chemin $chemin -Contenu (ConvertTo-ADRemedyOctetsGptTmpl $sections) -GpoId $id -Action $action -Cible $cible
+    }
+    Add-ADRemedyGpoExtension -GpoId $id -Extension $script:ExtensionSecurite
+}
+
+function Invoke-ADRemedyGpoRegistre {
+    <# Définit une valeur de registre dans une GPO (avec sauvegarde de la valeur précédente).
+       Les options de sécurité sont écrites dans GptTmpl.inf, le reste dans Registry.pol. #>
+    param([string]$NomGpo, $Gpo, [string]$Cle, [string]$Nom, [string]$Type, $Valeur)
+    if (Test-ADRemedyOptionSecurite $Cle $Nom) {
+        Invoke-ADRemedyGpoOptionSecurite -NomGpo $NomGpo -Gpo $Gpo -Cle $Cle -Nom $Nom -Type $Type -Valeur $Valeur
+        return
+    }
     $actuelle = $null
     if ($Gpo) { $actuelle = Get-GPRegistryValue -Guid $Gpo.Id -Domain $script:Domaine.DNSRoot -Key $Cle -ValueName $Nom -ErrorAction SilentlyContinue }
     if ($actuelle -and ([string]$actuelle.Value -eq [string]$Valeur)) {
-        Write-ADRemedyLog -Cible "$NomGpo : $Cle\$Nom" -Action "Déjà à $Valeur" -Resultat 'Constat'
+        Write-ADRemedyLog -Cible "$NomGpo : $Cle\$Nom" -Action "Déjà à $Valeur" -Resultat 'Conforme'
         return
     }
     $avant = @{ Cle = $Cle; Nom = $Nom; TypeRegistre = $Type; Existait = [bool]$actuelle; Domaine = [string]$script:Domaine.DNSRoot
@@ -510,7 +661,7 @@ function Invoke-ADRemedyGpoLien {
     $dn = Get-ADRemedyCibleLien $Cible
     if ($Gpo) {
         $liens = @((Get-GPInheritance -Target $dn -Domain $script:Domaine.DNSRoot).GpoLinks | Where-Object { [string]$_.GpoId -eq [string]$Gpo.Id })
-        if ($liens.Count -gt 0) { Write-ADRemedyLog -Cible $NomGpo -Action "Déjà liée à $dn" -Resultat 'Constat'; return }
+        if ($liens.Count -gt 0) { Write-ADRemedyLog -Cible $NomGpo -Action "Déjà liée à $dn" -Resultat 'Conforme'; return }
     }
     $enforced = $(if ($Appliquee) { 'Yes' } else { 'No' })
     $null = Invoke-ADRemedyAction -Cible $NomGpo -Action "Lier à $dn (appliquée : $enforced)" -Bloc {
@@ -658,7 +809,7 @@ function Invoke-ADRemedyRegistreDistant {
     } -Arguments @($chemin, $Nom)
     if ($null -eq $lecture) { return }
     if ($lecture.Existe -and [string]$lecture.Valeur -eq [string]$Valeur) {
-        Write-ADRemedyLog -Cible "$Ordinateur : $Nom" -Action "Déjà à $Valeur" -Resultat 'Constat'
+        Write-ADRemedyLog -Cible "$Ordinateur : $Nom" -Action "Déjà à $Valeur" -Resultat 'Conforme'
         return
     }
     $avant = @{ Ordinateur = $Ordinateur; Cle = $chemin; Nom = $Nom; Existait = [bool]$lecture.Existe; Valeur = $lecture.Valeur; TypeRegistre = $Type }

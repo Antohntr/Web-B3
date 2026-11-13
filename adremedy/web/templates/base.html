@@ -19,6 +19,7 @@
       <a href="{{ url_for('site.accueil') }}"{% if request.endpoint == 'site.accueil' %} aria-current="page"{% endif %}>Analyser un rapport</a>
       {% if analyse %}<a href="{{ url_for('site.synthese') }}"{% if request.endpoint in ('site.synthese', 'site.plan_semaines', 'site.action') %} aria-current="page"{% endif %}>Mon analyse</a>{% endif %}
       <a href="{{ url_for('site.fiches') }}"{% if request.endpoint in ('site.fiches', 'site.fiche') %} aria-current="page"{% endif %}>Fiches (187)</a>
+      <a href="{{ url_for('site.historique') }}"{% if request.endpoint and request.endpoint.startswith('site.historique') %} aria-current="page"{% endif %}>Historique</a>
       <a href="{{ url_for('site.comparer_formulaire') }}"{% if request.endpoint in ('site.comparer_formulaire', 'site.comparer_rapports') %} aria-current="page"{% endif %}>Comparer</a>
       <a href="{{ url_for('site.aide') }}"{% if request.endpoint == 'site.aide' %} aria-current="page"{% endif %}>{{ 'Aide' if mode_application else 'Aide & API' }}</a>
     </nav>
@@ -32,7 +33,7 @@
 </main>
 <footer class="pied">
   <div class="conteneur pied__ligne">
-    <p>ADRemedy {{ version }} · le rapport est traité comme non fiable, jamais écrit sur le disque, et l'analyse est effacée de la mémoire après inactivité.</p>
+    <p>ADRemedy {{ version }} · le rapport est traité comme non fiable ; chaque rapport analysé est conservé dans l'historique local de ce poste.</p>
     <p>Règles et textes de référence : <a href="https://github.com/netwrix/pingcastle" rel="noopener noreferrer" target="_blank">PingCastle</a> (licence Non-Profit OSL).</p>
   </div>
 </footer>

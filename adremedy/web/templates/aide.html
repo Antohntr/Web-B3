@@ -37,7 +37,8 @@
   <h2>3. Sécurité et confidentialité</h2>
   <ul>
     <li>Le rapport est lu comme un fichier hostile : DTD et entités XML refusées (protection XXE), 100 Mo maximum, nom de fichier jamais réutilisé tel quel.</li>
-    <li>Il n'est <strong>jamais écrit sur le disque</strong>. Le plan calculé reste en mémoire, rattaché à votre navigateur par un identifiant aléatoire, et s'efface après {{ (config.DUREE_VIE_ANALYSE // 60) }} minutes d'inactivité, au bouton « Effacer l'analyse » ou à l'arrêt du serveur.</li>
+    <li>Chaque rapport analysé est <strong>conservé sur ce poste</strong>, en clair, dans le dossier <span class="mono">%LOCALAPPDATA%\ADRemedy\historique</span> (un sous-dossier par domaine) : c'est ce qui permet la page « Historique » et la comparaison automatique avec le scan précédent. L'historique d'un domaine s'efface depuis sa page. Le rapport de démonstration n'est pas enregistré.</li>
+    <li>L'analyse en cours reste en mémoire, rattachée à votre navigateur par un identifiant aléatoire, et s'efface après {{ (config.DUREE_VIE_ANALYSE // 60) }} minutes d'inactivité, au bouton « Effacer l'analyse » ou à l'arrêt du serveur.</li>
     <li>Les données du rapport insérées dans les scripts sont échappées : un rapport piégé ne peut pas y injecter de commande.</li>
     <li>Le site applique une politique de sécurité du contenu stricte (aucun script externe), une protection CSRF sur les formulaires et n'écoute par défaut que sur ce poste (127.0.0.1).{% if mode_application %} Dans l'application, il n'accepte en plus que la fenêtre ADRemedy qui l'a lancé (jeton d'accès tiré à chaque ouverture).{% endif %}</li>
   </ul>

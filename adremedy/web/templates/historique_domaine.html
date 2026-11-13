@@ -1,0 +1,67 @@
+{% extends 'base.html' %}
+{% block titre %}Historique — {{ domaine }}{% endblock %}
+{% block contenu %}
+<p class="fil"><a href="{{ url_for('site.historique') }}">Historique</a> › <span class="mono">{{ domaine }}</span></p>
+<h1 class="titre-page">Évolution de <span class="mono">{{ domaine }}</span></h1>
+
+{% set n = lignes|length %}
+<section class="carte" aria-labelledby="courbe-titre">
+  <h2 id="courbe-titre">Score global, scan après scan</h2>
+  {% set largeur = 500 %}{% set pas = (largeur / n)|round(0, 'floor')|int %}{% set barre = [pas - 16, 60]|min %}
+  <figure class="trajectoire">
+    <svg class="trajectoire__svg" viewBox="0 0 {{ largeur }} 140" role="img" aria-labelledby="courbe-svg-titre">
+      <title id="courbe-svg-titre">Score global : {% for l in lignes %}{{ l.scan.date.strftime('%d/%m/%Y') }} {{ l.scan.scores.global }}{% if not loop.last %}, {% endif %}{% endfor %}</title>
+      <line class="trajectoire__axe" x1="0" y1="120" x2="{{ largeur }}" y2="120"></line>
+      {% for l in lignes %}
+        {% set s = l.scan.scores.global %}{% set x = loop.index0 * pas + ((pas - barre) / 2)|int %}{% set h = (s * 100 / maximum)|round(0, 'floor')|int %}
+        <rect class="trajectoire__barre trajectoire__barre--{{ niveau_score(s)[1] }}" x="{{ x }}" y="{{ 120 - h }}" width="{{ barre }}" height="{{ h if h > 0 else 1 }}"></rect>
+        <text class="trajectoire__valeur" x="{{ x + (barre / 2)|int }}" y="{{ 112 - h }}" text-anchor="middle">{{ s }}</text>
+        <text class="historique__date" x="{{ x + (barre / 2)|int }}" y="136" text-anchor="middle">{{ l.scan.date.strftime('%d/%m') }}</text>
+      {% endfor %}
+    </svg>
+    <figcaption class="discret">0 = parfait, 100 = critique. Le score global est celui de la pire catégorie : il ne baisse que lorsque cette catégorie passe sous les autres.</figcaption>
+  </figure>
+</section>
+
+<section class="carte" aria-labelledby="scans-titre">
+  <h2 id="scans-titre">{{ n }} scan{{ 's' if n > 1 }}</h2>
+  <div class="tableau-defilant">
+  <table class="tableau">
+    <thead><tr>
+      <th scope="col">Date du rapport</th><th scope="col">Global</th>
+      {% for cle, libelle in CATEGORIES.items() %}<th scope="col">{{ libelle }}</th>{% endfor %}
+      <th scope="col">Failles</th><th scope="col">Corrigées</th><th scope="col">Nouvelles</th><th scope="col">Actions</th>
+    </tr></thead>
+    <tbody>
+    {% for l in lignes|reverse %}
+      {% set s = l.scan %}
+      <tr>
+        <th scope="row">{{ s.date.strftime('%d/%m/%Y %H:%M') }}<br><span class="discret">{{ s.nom_origine }}</span></th>
+        <td><strong>{{ s.scores.global }}</strong>{% if l.ecart is not none and l.ecart != 0 %} <span class="{{ 'gain' if l.ecart < 0 else 'perte' }}">{{ '%+d'|format(l.ecart) }}</span>{% endif %}</td>
+        {% for cle in CATEGORIES %}<td>{{ s.scores[cle] }}</td>{% endfor %}
+        <td>{{ s.nb_regles }}</td>
+        <td>{% if l.corrigees is none %}<span class="discret">premier scan</span>{% else %}<span class="{{ 'gain' if l.corrigees }}">{{ l.corrigees }}</span>{% endif %}</td>
+        <td>{% if l.nouvelles is none %}—{% else %}<span class="{{ 'perte' if l.nouvelles }}">{{ l.nouvelles }}</span>{% endif %}</td>
+        <td>
+          <form method="post" action="{{ url_for('site.historique_ouvrir', cle=cle, id_scan=s.id) }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <button class="bouton bouton--secondaire" type="submit">Ouvrir le plan</button>
+          </form>
+          {% if l.corrigees is not none %}<a href="{{ url_for('site.historique_evolution', cle=cle, id_scan=s.id) }}">Détail des changements</a>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section class="carte carte--discrete" aria-labelledby="effacer-titre">
+  <h2 id="effacer-titre">Effacer l'historique de ce domaine</h2>
+  <p class="discret">Supprime les {{ n }} rapport{{ 's' if n > 1 }} enregistré{{ 's' if n > 1 }} pour <span class="mono">{{ domaine }}</span>. Cette action est définitive.</p>
+  <form method="post" action="{{ url_for('site.historique_effacer', cle=cle) }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <button class="bouton bouton--discret" type="submit">Effacer l'historique</button>
+  </form>
+</section>
+{% endblock %}

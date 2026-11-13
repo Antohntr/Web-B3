@@ -415,7 +415,7 @@ P-ProtectedUsers:
     - Ajouter ensuite les autres comptes administrateurs humains (jamais les comptes de service).
   precautions:
     - Plus de NTLM, plus de DES/RC4, pas de cache hors ligne ; garder un compte admin « bris de glace » hors du groupe.
-  verification: Les admins humains apparaissent dans Get-ADGroupMember "Protected Users".
+  verification: Les admins humains apparaissent dans Get-ADGroupMember "$((Get-ADDomain).DomainSID)-525" (Protected Users).
   depend_de: [P-Delegated]
 
 P-RODCAdminRevealed:
@@ -541,7 +541,7 @@ P-SchemaAdmin:
   mode: auto
   actions:
     - Retirer tous les membres de Schema Admins ; ne les ajouter que temporairement lors d'une extension de schéma.
-  verification: Get-ADGroupMember "Schema Admins" ne renvoie rien.
+  verification: Get-ADGroupMember "$((Get-ADForest).RootDomain | Get-ADDomain | % DomainSID)-518" (Administrateurs du schéma) ne renvoie rien.
 
 P-ServiceDomainAdmin:
   titre: Comptes à mot de passe non expirant parmi les administrateurs du domaine

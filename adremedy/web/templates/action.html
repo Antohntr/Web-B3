@@ -35,10 +35,7 @@
     </section>
     {% endif %}
 
-    <section aria-labelledby="danger-titre">
-      <h2 id="danger-titre">Pourquoi c'est dangereux</h2>
-      <p>{{ a.fiche.danger }}</p>
-    </section>
+    {{ m.comprendre(a.fiche, 'danger-titre') }}
 
     <section aria-labelledby="etapes-titre">
       <h2 id="etapes-titre">Étapes de remédiation</h2>

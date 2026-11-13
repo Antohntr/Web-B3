@@ -8,3 +8,6 @@
 *.pdf binary
 *.png binary
 *.ico binary
+*.bat text eol=crlf
+*.j2  text eol=lf
+*.html text eol=lf

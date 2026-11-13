@@ -48,3 +48,21 @@ def test_sheets_are_written_in_french():
 def test_invalid_sheets_are_rejected(raw, message):
     with pytest.raises(KnowledgeError, match=message):
         _validate("X-Test", raw, "test.yaml")
+
+
+def test_explications_completes():
+    """Chaque fiche a ses trois rubriques d'explication, assez développées sans être un roman."""
+    from adremedy.knowledge import load_knowledge
+    for rid, f in load_knowledge().items():
+        e = f.explication
+        assert e is not None, rid
+        for texte in (e.quoi, e.exploitation, e.consequence):
+            assert 30 <= len(texte) <= 600, (rid, texte)
+
+
+def test_explications_affichees():
+    from adremedy.generator import generer_script_regle
+    from adremedy.web import create_app
+    page = create_app({"TESTING": True}).test_client().get("/fiches/S-OldNtlm").get_data(as_text=True)
+    assert "Comment un attaquant l" in page and "PetitPotam" in page
+    assert "CE QU'IL OBTIENT" in generer_script_regle("S-OldNtlm").contenu

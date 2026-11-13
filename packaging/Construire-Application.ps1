@@ -99,11 +99,21 @@ Write-Ok "Exécutable : $exe"
 
 # 5. Vérification de l'exécutable ------------------------------------------------------------
 Write-Etape "5/6 Vérification de l'exécutable (--autotest)"
-$processus = Start-Process -FilePath $exe -ArgumentList '--autotest' -Wait -PassThru -WindowStyle Hidden
 $rapport = Join-Path $env:LOCALAPPDATA 'ADRemedy\autotest.txt'
-if (Test-Path $rapport) { Get-Content $rapport -Encoding UTF8 | ForEach-Object { Write-Host "    $_" } }
-if ($processus.ExitCode -ne 0) { Write-Echec "L'exécutable ne fonctionne pas correctement (code $($processus.ExitCode))." }
-Write-Ok "L'exécutable fonctionne."
+if (Test-Path $rapport) { Remove-Item $rapport -Force }      # pas de faux positif avec un ancien résultat
+$processus = $null
+try {
+    $processus = Start-Process -FilePath $exe -ArgumentList '--autotest' -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop
+} catch {
+    Write-Alerte "Windows a bloqué le lancement de ADRemedy.exe pour l'autotest ($($_.Exception.Message))."
+    Write-Alerte "C'est le Contrôle intelligent des applications (exécutable non signé) : la construction continue,"
+    Write-Alerte "et l'application s'ouvrira par ses raccourcis (scripts\Creer-Raccourcis.ps1)."
+}
+if ($processus) {
+    if (Test-Path $rapport) { Get-Content $rapport -Encoding UTF8 | ForEach-Object { Write-Host "    $_" } }
+    if ($processus.ExitCode -ne 0) { Write-Echec "L'exécutable ne fonctionne pas correctement (code $($processus.ExitCode))." }
+    Write-Ok "L'exécutable fonctionne."
+}
 
 # 6. Installateur ------------------------------------------------------------------------------
 if ($SansInstallateur) {

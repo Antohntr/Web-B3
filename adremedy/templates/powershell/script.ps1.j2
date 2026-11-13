@@ -6,6 +6,17 @@
 .DESCRIPTION
     POURQUOI C'EST DANGEREUX
 [= fiche.danger | ps_comment_bloc(4) =]
+[% if fiche.explication %]
+
+    CE QUE C'EST
+[= fiche.explication.quoi | ps_comment_bloc(4) =]
+
+    COMMENT UN ATTAQUANT L'EXPLOITE
+[= fiche.explication.exploitation | ps_comment_bloc(4) =]
+
+    CE QU'IL OBTIENT
+[= fiche.explication.consequence | ps_comment_bloc(4) =]
+[% endif %]
 
     Gravité : [= libelles.gravite =] · Impact production : [= libelles.impact =] · Effort : [= libelles.effort =]
     Mode : [= libelles.mode =][% if irreversible %] · CONTIENT DES ACTIONS IRRÉVERSIBLES[% endif %]
@@ -99,6 +110,7 @@ $RegleImpact        = [= libelles.impact | ps_str =]
 $RegleMode          = [= fiche.mode | ps_str =]
 $RegleModeLibelle   = [= libelles.mode | ps_str =]
 $RegleIrreversible  = [= irreversible | ps =]
+$RegleDroits        = [= droits | ps_str =]
 $ReglePrecautions   = [= fiche.precautions | list | ps =]
 $RegleEtapes        = [= fiche.actions | list | ps =]
 $RegleVerification  = [= fiche.verification | ps_str =]
@@ -116,11 +128,13 @@ Initialize-ADRemedy
 Write-Host ("Rapport PingCastle : {0} objet(s) signalé(s) · fiche : {1} étape(s) de remédiation" -f @($ObjetsSignales).Count, @($RegleEtapes).Count) -ForegroundColor Gray
 foreach ($ligne in @($LignesSignalees | Select-Object -First 5)) { Write-ADRemedyInfo "Signalé : $ligne" }
 if ($Restaurer) {
+    Assert-ADRemedyDroits
     Confirm-ADRemedyExecution
     Invoke-ADRemedyRestauration -Chemin $Restaurer
     Complete-ADRemedy
     return
 }
+Assert-ADRemedyDroits
 Confirm-ADRemedyExecution
 
 # =============================================================================

@@ -10,4 +10,4 @@ Modules :
     scoring  : matrice de priorisation et plan sur 4 semaines (Jalon 2)
 """
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"

@@ -26,6 +26,7 @@ from ..models import CATEGORIES
 from ..parser import MAX_FILE_SIZE
 from ..scoring import SEMAINES
 from .securite import RequeteSansDisque, ajouter_entetes, jeton_csrf
+from ..historique import Historique
 from .stockage import StockageAnalyses
 
 # Marge pour l'enveloppe multipart autour du fichier (le parser revérifie 100 Mo).
@@ -85,12 +86,15 @@ def create_app(config: Optional[dict[str, Any]] = None) -> Flask:
         # Mode application (jalon 5) : le serveur n'accepte que la fenêtre ADRemedy qui l'a lancé.
         MODE_APPLICATION=False,
         JETON_APPLICATION=None,
+        # Historique des rapports par domaine (None : emplacement par défaut, voir historique.py).
+        HISTORIQUE=None,
     )
     if config:
         app.config.update(config)
     app.json.ensure_ascii = False
     app.json.sort_keys = False
     app.extensions["adremedy_stockage"] = StockageAnalyses(app.config["DUREE_VIE_ANALYSE"], app.config["ANALYSES_MAX"])
+    app.extensions["adremedy_historique"] = Historique(app.config["HISTORIQUE"])
 
     from .api import api
     from .vues import site

@@ -57,7 +57,8 @@ def comparer(avant: AuditReport, apres: AuditReport) -> Comparaison:
     if (avant.domain.fqdn or "").lower() != (apres.domain.fqdn or "").lower():
         alertes.append(f"Les deux rapports ne concernent pas le même domaine ({avant.domain.fqdn or '?'} / "
                        f"{apres.domain.fqdn or '?'}) : la comparaison n'a pas de sens.")
-    if avant.generation_date and apres.generation_date and avant.generation_date > apres.generation_date:
+    if avant.generation_date and apres.generation_date and \
+            avant.generation_date.replace(tzinfo=None) > apres.generation_date.replace(tzinfo=None):
         alertes.append("Le rapport « avant » est plus récent que le rapport « après » : les fichiers sont peut-être inversés.")
 
     scores = []

@@ -860,7 +860,7 @@ A-ProtectedUsers:
   mode: manuel
   actions:
     - Transférer le rôle PDC à un DC Windows Server 2012 R2 ou plus récent ; le groupe est alors créé automatiquement.
-  verification: Get-ADGroup "Protected Users" renvoie le groupe.
+  verification: Get-ADGroup "$((Get-ADDomain).DomainSID)-525" renvoie le groupe Protected Users.
 
 A-PwdGPO:
   titre: Mot de passe présent dans une GPO

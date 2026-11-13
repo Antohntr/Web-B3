@@ -8,6 +8,7 @@ from flask import (Blueprint, Response, abort, current_app, flash, redirect, ren
                    url_for)
 
 from ..catalog import load_catalog
+from ..historique import Historique, cle_domaine
 from ..generator import charger_configuration, generer_script_regle, nom_fichier_regle
 from ..knowledge import GRAVITES, MODES, get_remediation, load_knowledge
 from ..models import CATEGORIES
@@ -27,6 +28,10 @@ RAPPORT_DEMO = Path(__file__).resolve().parent.parent.parent / "samples" / "ad_h
 
 def _stockage() -> StockageAnalyses:
     return current_app.extensions["adremedy_stockage"]
+
+
+def _historique() -> Historique:
+    return current_app.extensions["adremedy_historique"]
 
 
 def _analyse_courante() -> Optional[Analyse]:
@@ -89,19 +94,42 @@ def accueil():
 def analyser():
     verifier_csrf()
     try:
-        if request.form.get("demo"):
+        demo = bool(request.form.get("demo"))
+        if demo:
             contenu, nom = RAPPORT_DEMO.read_bytes(), RAPPORT_DEMO.name
         else:
             contenu, nom = lire_rapport_envoye("rapport")
         rapport = parse_bytes(contenu, source_name=nom)
-        del contenu                                   # le XML n'est pas conservé
         plan = build_plan(rapport)
     except ReportFormatError as exc:
         return render_template("accueil.html", erreur=str(exc), analyse=_analyse_courante()), 400
+    domaine = id_scan = ""
+    if not demo:                                     # le rapport de démonstration n'entre pas dans l'historique
+        scan = _historique().enregistrer(contenu, rapport, nom)
+        domaine, id_scan = scan.domaine, scan.id
+    del contenu
+    _ouvrir_analyse(Analyse(plan, nom, domaine, id_scan))
+    return redirect(url_for("site.synthese"))
+
+
+def _ouvrir_analyse(analyse: Analyse) -> None:
     stockage = _stockage()
     stockage.supprimer(session.get("analyse"))       # une analyse par navigateur
-    session["analyse"] = stockage.ajouter(Analyse(plan, nom))
-    return redirect(url_for("site.synthese"))
+    session["analyse"] = stockage.ajouter(analyse)
+
+
+def _evolution(analyse: Analyse):
+    """Comparaison avec le scan précédent du même domaine (None s'il n'y en a pas)."""
+    if not analyse.id_scan:
+        return None, None
+    hist = _historique()
+    precedent = hist.precedent(analyse.domaine, analyse.id_scan)
+    if precedent is None:
+        return None, None
+    avant = hist.rapport(analyse.domaine, precedent.id)
+    if avant is None:
+        return None, None
+    return comparer(avant, analyse.plan.report), precedent
 
 
 @site.post("/effacer")
@@ -118,8 +146,11 @@ def effacer():
 def synthese():
     analyse = _exiger_analyse()
     plan = analyse.plan
+    evolution, precedent = _evolution(analyse)
+    nb_scans = len(_historique().scans(analyse.domaine)) if analyse.domaine else 0
     return render_template("synthese.html", analyse=analyse, plan=plan, rapport=plan.report,
-                           par_semaine=plan.par_semaine())
+                           par_semaine=plan.par_semaine(), evolution=evolution, precedent=precedent,
+                           nb_scans=nb_scans, cle_domaine=cle_domaine(analyse.domaine) if analyse.domaine else "")
 
 
 # --- 3. Plan sur 4 semaines -----------------------------------------------------------------
@@ -270,6 +301,70 @@ def comparer_rapports():
     except ReportFormatError as exc:
         return render_template("comparer.html", erreur=str(exc), analyse=_analyse_courante()), 400
     return render_template("comparaison.html", c=comparer(avant, apres), analyse=_analyse_courante())
+
+
+# --- Historique par domaine ----------------------------------------------------------------------
+
+def _cle_connue(cle: str) -> str:
+    if cle != cle_domaine(cle) or not _historique().scans(cle):
+        abort(404)
+    return cle
+
+
+@site.get("/historique")
+def historique():
+    return render_template("historique.html", domaines=_historique().domaines(), analyse=_analyse_courante())
+
+
+@site.get("/historique/<cle>")
+def historique_domaine(cle: str):
+    cle = _cle_connue(cle)
+    scans = _historique().scans(cle)
+    lignes = []
+    for i, s in enumerate(scans):
+        avant = scans[i - 1] if i > 0 else None
+        ids_avant = {r["risk_id"] for r in avant.regles} if avant else set()
+        ids = {r["risk_id"] for r in s.regles}
+        lignes.append({"scan": s, "ecart": (s.scores["global"] - avant.scores["global"]) if avant else None,
+                       "corrigees": len(ids_avant - ids) if avant else None,
+                       "nouvelles": len(ids - ids_avant) if avant else None})
+    return render_template("historique_domaine.html", cle=cle, domaine=scans[-1].domaine, lignes=lignes,
+                           maximum=max([100] + [s.scores["global"] for s in scans]), analyse=_analyse_courante())
+
+
+@site.post("/historique/<cle>/ouvrir/<id_scan>")
+def historique_ouvrir(cle: str, id_scan: str):
+    verifier_csrf()
+    cle = _cle_connue(cle)
+    hist = _historique()
+    scan = hist.scan(cle, id_scan)
+    rapport = hist.rapport(cle, id_scan) if scan else None
+    if rapport is None:
+        abort(404)
+    _ouvrir_analyse(Analyse(build_plan(rapport), scan.nom_origine, scan.domaine, scan.id))
+    return redirect(url_for("site.synthese"))
+
+
+@site.get("/historique/<cle>/evolution/<id_scan>")
+def historique_evolution(cle: str, id_scan: str):
+    cle = _cle_connue(cle)
+    hist = _historique()
+    precedent = hist.precedent(cle, id_scan)
+    if hist.scan(cle, id_scan) is None or precedent is None:
+        abort(404)
+    avant, apres = hist.rapport(cle, precedent.id), hist.rapport(cle, id_scan)
+    if avant is None or apres is None:
+        abort(404)
+    return render_template("comparaison.html", c=comparer(avant, apres), analyse=_analyse_courante())
+
+
+@site.post("/historique/<cle>/effacer")
+def historique_effacer(cle: str):
+    verifier_csrf()
+    cle = _cle_connue(cle)
+    n = _historique().supprimer_domaine(cle)
+    flash(f"Historique de {cle} effacé ({n} scan{'s' if n > 1 else ''}).")
+    return redirect(url_for("site.historique"))
 
 
 # --- Aide et documentation de l'API -------------------------------------------------------------
