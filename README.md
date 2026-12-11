@@ -10,8 +10,9 @@
 | Je veux… | J'ouvre… |
 |---|---|
 | **Lire le bilan complet du projet** | [`docs/rapport-final.pdf`](docs/rapport-final.pdf) |
-| Lire le compte rendu d'un jalon | [`docs/comptes-rendus/`](docs/comptes-rendus/) — un PDF par jalon (01 à 05) |
+| Lire le compte rendu d'un jalon | [`docs/comptes-rendus/`](docs/comptes-rendus/) — un PDF par jalon (01 à 06) |
 | Savoir utiliser l'application | [`docs/guides/guide-utilisateur.pdf`](docs/guides/guide-utilisateur.pdf) |
+| **Télécharger l'application** | Le site [antohntr.github.io/Web-B3](https://antohntr.github.io/Web-B3/) (installateur de la [dernière version](https://github.com/Antohntr/Web-B3/releases/latest)) |
 | **Lancer l'application** | `scripts\Creer-Raccourcis.ps1` une fois, puis l'icône **ADRemedy** du Bureau |
 | Installer l'outil pas à pas (PingCastle, poste d'administration…) | [`docs/guides/installation.md`](docs/guides/installation.md) |
 | Modifier le code | Dossier [`adremedy/`](adremedy/) — conventions dans [`docs/guides/developpement.md`](docs/guides/developpement.md) |
@@ -30,8 +31,7 @@ Markdown d'origine sont rangés à part, dans `docs/sources/`.
 | 3 | 187 scripts PowerShell de remédiation, testés contre un faux AD (`generator.py`) | ✅ Terminé |
 | 4 | Site web (glisser-déposer, plan, fiches, exports PDF/ZIP/JSON, comparaison) + API REST (Flask) | ✅ Terminé |
 | 5 | Application Windows installable : fenêtre native, installateur, aucune commande | ✅ Terminé |
-| 0.5.1 | Corrections après test sur un vrai domaine (options de sécurité, audit, contrôle des droits) | ✅ Terminé |
-| 0.6.0 | Historique et évolution par domaine, explications détaillées des 187 failles | ✅ Terminé |
+| 6 | Validation sur un vrai domaine et corrections (0.5.1), historique par domaine et explications des 187 failles (0.6.0), publication sur GitHub | ✅ Terminé |
 
 Le détail de chaque étape est dans [`docs/comptes-rendus/`](docs/comptes-rendus/) (Word et PDF),
 et le bilan complet du projet dans le **[rapport final](docs/rapport-final.pdf)** ([version Word](docs/rapport-final.docx)).

@@ -4,8 +4,8 @@
 **Sous-titre :** Du rapport d'audit PingCastle au plan d'action et aux scripts PowerShell
 **Auteur :** Antoine
 **Formation :** Expert en cybersécurité — Oteria Cyber School (alternance)
-**Date :** 16/10/2026
-**Version :** ADRemedy 0.5.0
+**Date :** 11/12/2026
+**Version :** ADRemedy 0.6.0
 
 ---
 
@@ -24,8 +24,14 @@ sécurisée du rapport, une base de connaissances de 187 fiches en français, un
 priorisation qui arbitre entre gain de sécurité et risque de casse, un générateur de 187
 scripts PowerShell validés contre un faux Active Directory, un site web Flask avec une API
 REST, et une **application Windows installable** qui s'ouvre par un double-clic dans sa
-propre fenêtre. L'ensemble est vérifié par **125 tests automatisés** et documenté de
-l'installation jusqu'au développement.
+propre fenêtre. Chaque rapport est conservé dans un **historique par domaine** qui montre
+l'évolution du score, et chaque faille est expliquée (ce que c'est, comment un attaquant
+l'exploite, ce qu'il obtient).
+
+L'outil a été **validé sur un vrai domaine** : sur un Active Directory installé par défaut,
+les scripts générés ont ramené le score PingCastle d'environ 75/100 à **5/100**. L'ensemble
+est vérifié par **135 tests automatisés**, documenté de l'installation jusqu'au
+développement, et publié sur GitHub avec un site de téléchargement.
 
 ## 1. Introduction
 
@@ -68,13 +74,16 @@ risque pour la production, et fournir les commandes pour le faire en sécurité.
 | Site web avec dépôt facile du rapport, et une API | Porteur du projet | Site Flask (glisser-déposer) et API REST |
 | Fonctionnement sous **Windows** | Porteur du projet | Scripts d'installation et de démarrage PowerShell, serveur Waitress |
 | Solution professionnelle : **vraie application**, sans commande | Porteur du projet (après le jalon 4) | Application Windows installable : installateur, fenêtre native, raccourcis |
-| Avancer **jalon par jalon** avec un compte rendu à chaque étape | Porteur du projet | Quatre jalons, quatre comptes rendus |
+| Avancer **jalon par jalon** avec un compte rendu à chaque étape | Porteur du projet | Six jalons, six comptes rendus |
+| Toute la remédiation passe par les scripts générés, sans commande manuelle | Porteur du projet (après le test sur un vrai domaine) | Corrections de la version 0.5.1 |
+| Suivre l'évolution d'un domaine d'un rapport à l'autre | Porteur du projet (jalon 6) | Historique local par domaine (0.6.0) |
+| Expliquer chaque faille clairement et brièvement | Porteur du projet (jalon 6) | « Comprendre la faille » pour les 187 règles (0.6.0) |
 | Projet évalué : propre, documenté | Porteur du projet | Guides d'installation et de développement, tests, rapport final |
 
 ### 2.2 Hors périmètre
 
 Rapports PingCastle « Cloud » (Entra ID), « Scanner » et consolidations multi-domaines ;
-comptes utilisateurs et historique sur le site ; exécution des scripts depuis le navigateur
+comptes utilisateurs ; exécution des scripts depuis le navigateur
 (volontairement exclue : un site web ne doit pas détenir de droits d'administration sur
 l'Active Directory).
 
@@ -83,8 +92,8 @@ l'Active Directory).
 ### 3.1 Découpage en jalons
 
 Le projet a suivi la feuille de route du dossier d'architecture initial en quatre jalons,
-complétée d'un cinquième à la demande du porteur du projet ; chacun a été livré avec ses
-tests et son compte rendu :
+complétée d'un cinquième puis d'un sixième à la demande du porteur du projet ; chacun a été
+livré avec ses tests et son compte rendu :
 
 | Jalon | Contenu | Livrables principaux | Compte rendu |
 |---|---|---|---|
@@ -93,6 +102,7 @@ tests et son compte rendu :
 | 3 | Scripts PowerShell de remédiation | `generator.py`, 42 modèles, 187 scripts, faux Active Directory | 16/10/2026 |
 | 4 | Site web et API REST | Application Flask, exports PDF / ZIP / JSON, comparaison de rapports | 16/10/2026 |
 | 5 | Application Windows installable | `bureau.py`, exécutable PyInstaller, installateur Inno Setup, guide d'utilisation | 16/10/2026 |
+| 6 | Validation sur un vrai domaine, historique, explications, publication | Versions 0.5.1 et 0.6.0, `historique.py`, `explications.yaml`, dépôt GitHub et site de téléchargement | 11/12/2026 |
 
 ### 3.2 Principes de travail
 
@@ -133,7 +143,7 @@ seul le parser est à adapter.
 | 1. Ingestion | `parser.py`, `models.py`, `catalog.py` | Lit le XML de façon sûre et produit un `AuditReport` (domaine, scores, règles, objets concernés) |
 | 2. Priorisation | `knowledge.py`, `scoring.py` | Associe une fiche à chaque règle, place chaque action dans une semaine, calcule la trajectoire du score |
 | 3. Génération | `generator.py`, `templates/powershell/` | Produit un script autonome par action, avec les objets signalés par le rapport |
-| 4. Interface | `web/`, `bureau.py` | Site, API REST, exports, comparaison de rapports ; application Windows qui affiche le site dans sa propre fenêtre |
+| 4. Interface | `web/`, `bureau.py`, `historique.py` | Site, API REST, exports, comparaison de rapports, historique par domaine ; application Windows qui affiche le site dans sa propre fenêtre |
 
 Les trois premiers modules sont aussi utilisables en ligne de commande
 (`python -m adremedy.parser`, `.scoring`, `.generator`), ce qui permet d'automatiser l'outil
@@ -246,7 +256,7 @@ sans les modifier et se démarre sous Windows par `scripts\Demarrer-ADRemedy.ps1
 
 ![Plan sur 4 semaines : une carte par action avec sa justification, filtres et suivi des actions réalisées.](figures/ecran_plan.png)
 
-![Fiche action : constat du rapport, danger, étapes, précautions, références et commandes du script.](figures/ecran_action.png)
+![Fiche action : constat du rapport, explication de la faille, étapes, précautions, références et commandes du script (captures de la version 0.6.0).](figures/ecran_action.png)
 
 | Fonction | Détail |
 |---|---|
@@ -259,7 +269,7 @@ sans les modifier et se démarre sous Windows par `scripts\Demarrer-ADRemedy.ps1
 ### 5.5 Application Windows (jalon 5)
 
 À la demande du porteur du projet, l'outil est aussi livré comme une **application
-Windows** : un installateur (`ADRemedy-0.5.0-installation.exe`) l'installe sans droits
+Windows** : un installateur (`ADRemedy-<version>-installation.exe`) l'installe sans droits
 administrateur, avec ses raccourcis, et l'application s'ouvre par un double-clic dans sa
 propre fenêtre, sans navigateur ni commande.
 
@@ -272,6 +282,39 @@ le serveur. L'exécutable, construit avec PyInstaller, embarque Python, le moteu
 fiches ; il se vérifie lui-même (`--autotest`). Un guide d'utilisation accompagne
 l'installation.
 
+### 5.6 Validation sur un vrai domaine et évolutions (jalon 6)
+
+**Test sur un vrai domaine.** Le porteur du projet a monté un laboratoire : un serveur
+Windows Server promu contrôleur du domaine `adremedy.local`, installé par défaut, sans
+durcissement. Le plan produit par ADRemedy, appliqué avec les scripts générés, a fait passer
+le score PingCastle d'environ **75/100 à 5/100**. Les 5 points restants correspondent à
+l'absence d'un second contrôleur de domaine, chantier d'infrastructure qu'aucun script ne
+peut réaliser.
+
+Ce test a révélé ce que le faux Active Directory ne pouvait pas montrer, corrigé dans la
+version 0.5.1 :
+
+| Constat | Correction |
+|---|---|
+| Options de sécurité (LmCompatibilityLevel, signature LDAP et SMB…) toujours signalées après exécution | Écriture dans `GptTmpl.inf`, là où PingCastle les lit, avec l'extension « Sécurité » de la GPO |
+| A-AuditDC toujours déclenchée | Sous-catégorie « DPAPI Activity » ajoutée ; `audit.csv` existant complété |
+| Contrôles de groupes dépendants de la langue de Windows | Vérifications par SID |
+| Échecs peu clairs sans droits suffisants | Contrôle des droits avant toute modification ; statut `[Conforme]` si rien n'est à faire |
+
+**Historique par domaine (0.6.0).** Chaque rapport analysé est conservé sur le poste, classé
+par domaine. L'onglet « Historique » affiche la courbe du score, les failles corrigées et
+nouvelles d'un scan à l'autre, permet de rouvrir un ancien plan et d'effacer l'historique.
+
+![Évolution d'un domaine scan après scan (scans fictifs créés à partir du rapport de démonstration).](figures/ecran_historique.png)
+
+**« Comprendre la faille » (0.6.0).** Les 187 règles ont une explication en trois rubriques
+(ce que c'est, comment un attaquant l'exploite, ce qu'il obtient), avec le nom des attaques
+et des outils réels, affichée dans l'application, le PDF, l'aide des scripts et l'annexe.
+
+**Publication.** Le code est publié sur GitHub (`Antohntr/Web-B3`), l'installateur dans une
+Release, et un site de téléchargement statique (https://antohntr.github.io/Web-B3/) est
+republié automatiquement par GitHub Actions.
+
 ## 6. Sécurité de l'outil
 
 Un rapport PingCastle est à la fois une **cartographie des faiblesses** d'une entreprise et
@@ -282,7 +325,8 @@ l'ensemble du projet, chacune vérifiée par un test automatisé :
 |---|---|
 | Lecture de fichiers du serveur par XXE, saturation mémoire par entités | defusedxml, DTD et entités refusées |
 | Déni de service par un fichier énorme | 100 Mo maximum, vérifiés avant lecture (HTTP 413) |
-| Fuite du rapport | Jamais écrit sur le disque (y compris le fichier temporaire que Flask crée par défaut au-delà de 500 Ko) ; plan gardé en mémoire 60 minutes au plus, effaçable à la demande |
+| Fuite du rapport | Envoi jamais écrit dans un fichier temporaire (que Flask crée par défaut au-delà de 500 Ko) ; plan gardé en mémoire 60 minutes au plus. Depuis la version 0.6.0, rapport conservé **en clair** dans l'historique du profil Windows de l'utilisateur : choix assumé pour un outil hors ligne sur un poste d'administration personnel ; effaçable par domaine et supprimé à la désinstallation |
+| Nom de domaine piégé utilisé comme nom de dossier de l'historique | Clé de domaine nettoyée (`..`, `/`, `\`), clé inconnue refusée (404), effacement protégé par CSRF |
 | Accès à l'analyse d'autrui | Identifiant aléatoire de 256 bits dans un cookie de session signé, `HttpOnly`, `SameSite=Strict`, jamais dans l'URL |
 | Injection de code dans les scripts | Échappement systématique des données du rapport ; test avec rapport piégé |
 | Injection HTML (XSS) | Échappement automatique de Jinja2, politique CSP stricte sans script ni style en ligne |
@@ -300,18 +344,20 @@ fonctionne sur un réseau d'administration isolé.
 | Fichier de tests | Tests | Périmètre |
 |---|---|---|
 | `test_parser.py` | 24 | Lecture, robustesse, XXE, taille, erreurs explicites |
-| `test_knowledge.py` | 8 | 187 fiches, valeurs autorisées, dépendances |
+| `test_knowledge.py` | 10 | 187 fiches, valeurs autorisées, dépendances, explications complètes et affichées |
 | `test_scoring.py` | 20 | Matrice, relèvement par les points, dépendances, trajectoire |
-| `test_prerequis.py` | 10 | Cohérence des prérequis, des scripts d'installation et de la documentation |
+| `test_prerequis.py` | 12 | Cohérence des prérequis, des scripts d'installation et de la documentation |
 | `test_generator.py` | 22 | 187 scripts, encodage, conventions, anti-injection, ZIP ; PowerShell : syntaxe, PSScriptAnalyzer, faux AD |
 | `test_web.py` | 32 | Parcours, exports, API, CSRF, XSS, XXE, taille, isolement et expiration des analyses, en-têtes |
 | `test_bureau.py` | 9 | Jeton d'accès de l'application, mode application, repli navigateur, autotest, fichiers d'empaquetage |
-| **Total** | **125** | 125 réussis avec PowerShell 7 ; 122 réussis et 3 ignorés sans PowerShell 7 |
+| `test_historique.py` | 6 | Clé de domaine sûre, doublons, scan précédent, parcours sur deux scans, démonstration exclue, protections des pages |
+| **Total** | **135** | 135 réussis avec PowerShell 7 ; 132 réussis et 3 ignorés sans PowerShell 7 |
 
 Au-delà des tests automatisés : rendu des pages vérifié dans un navigateur réel en largeur
 ordinateur et téléphone (aucune erreur JavaScript ni violation de la politique CSP),
 contrôle visuel du PDF, ouverture réelle de la fenêtre de l'application, construction
-complète de l'exécutable avec autotest réussi, et à chaque livraison, exécution des tests
+complète de l'exécutable avec autotest réussi, **application du plan sur un vrai domaine**
+(score ramené de 75 environ à 5/100), et à chaque livraison, exécution des tests
 sur la copie installée sur le poste Windows.
 
 En volume, le projet compte environ 2 400 lignes de Python applicatif, 3 200 lignes de
@@ -344,13 +390,16 @@ PowerShell) et 2 600 lignes de fiches de remédiation.
 | Envois de plus de 500 Ko écrits sur disque par Flask | Classe de requête qui garde les fichiers en mémoire, avec test dédié |
 | Démarrage par commande PowerShell jugé peu professionnel | Application Windows installable (jalon 5) |
 | Un exécutable Windows ne se construit que sous Windows | Recette validée sur le poste de développement ; script de construction automatique pour le poste Windows |
+| Scripts corrects sur le faux AD mais sans effet pour PingCastle sur le vrai domaine | Version 0.5.1 : écriture là où PingCastle lit (`GptTmpl.inf`), vérifications par SID |
+| Application installée bloquée par le Contrôle intelligent des applications de Windows 11 (exécutable non signé) | Raccourcis lançant l'application avec l'interpréteur Python signé ; signature de code laissée en perspective |
+| Publication du site en échec (« No artifacts named github-pages ») | Publications simultanées supprimées, outils GitHub Pages mis à jour |
 
 ## 10. Limites
 
-- **Pas encore de validation sur un vrai domaine.** Le faux Active Directory vérifie la
-  logique des scripts (ce qu'ils lisent, modifient et restaurent), pas le comportement
-  exact des commandes Microsoft. Le banc d'essai a été exécuté avec PowerShell 7 ; pour
-  Windows PowerShell 5.1, seule la syntaxe est vérifiée.
+- **Validation réelle partielle.** Le test sur un vrai domaine a porté sur un Active
+  Directory installé par défaut, avec un seul contrôleur : les familles de scripts liées aux
+  approbations, à la PKI ou aux contrôleurs en lecture seule ne sont vérifiées que contre le
+  faux Active Directory. Le score de départ (environ 75) a été relevé, pas archivé.
 - **Fiches rédigées à partir des sources officielles** : gravités et impacts sont des
   choix argumentés, qui gagneraient à être relus par un administrateur AD expérimenté.
 - **Contexte de chaque entreprise** : certaines corrections dépendent de choix locaux (OU
@@ -359,28 +408,33 @@ PowerShell) et 2 600 lignes de fiches de remédiation.
 - **Site prévu pour un usage local** ou sur un réseau d'administration, sans comptes
   utilisateurs ; une exposition plus large demanderait un proxy HTTPS et une authentification.
 - **Application non signée** : Windows SmartScreen demande une confirmation au premier
-  lancement de l'installateur, et certains antivirus se méfient des exécutables PyInstaller.
+  lancement de l'installateur, le Contrôle intelligent des applications de Windows 11 le
+  bloque, et certains antivirus se méfient des exécutables PyInstaller.
+- **Historique en clair** : les rapports conservés ne sont protégés que par la session
+  Windows ; l'outil doit rester sur un poste d'administration personnel.
 
 ## 11. Perspectives
 
-### 11.1 Validation sur un laboratoire Active Directory
+### 11.1 Compléter la validation sur laboratoire
 
-Étape prévue après le projet, dans cet ordre :
+Le premier test sur un vrai domaine est réalisé (section 5.6). Pour couvrir les règles qu'il
+n'a pas pu déclencher :
 
-1. Monter un domaine de test (deux contrôleurs de domaine Windows Server, un poste client,
-   une autorité de certification) et y introduire volontairement des faiblesses.
-2. Générer un rapport PingCastle réel et vérifier que le parser le lit sans avertissement
-   inattendu.
-3. Pour chaque script du plan : simulation, exécution, vérification de la correction
-   (commande indiquée dans la fiche), puis retour arrière et nouvelle vérification.
-4. Relancer PingCastle et comparer les deux rapports avec la page « Comparer » pour
-   mesurer la baisse réelle du score par rapport à la trajectoire annoncée.
-5. Corriger les écarts constatés et compléter le faux Active Directory en conséquence.
+1. Ajouter un second contrôleur de domaine (dernier point du score), une autorité de
+   certification, une approbation avec un second domaine et un contrôleur en lecture seule.
+2. Y introduire volontairement les faiblesses correspondantes, puis générer un rapport
+   PingCastle.
+3. Pour chaque script : simulation, exécution, vérification, retour arrière ; puis nouveau
+   rapport, comparé dans l'historique à la trajectoire annoncée.
+4. Reporter les écarts dans le faux Active Directory pour que les tests automatisés les
+   couvrent.
 
 ### 11.2 Évolutions possibles
 
 - Signature numérique des scripts générés (stratégie d'exécution `AllSigned`) et de
-  l'application (certificat de signature de code), pour supprimer les avertissements Windows.
+  l'application (certificat de signature de code), pour supprimer les avertissements et le
+  blocage de Windows.
+- Chiffrement optionnel de l'historique (par exemple avec DPAPI, lié au compte Windows).
 - Prise en charge des rapports PingCastle Cloud (Entra ID).
 - Mise à jour automatique du catalogue à chaque nouvelle version de PingCastle.
 - Suivi de l'avancement partagé entre plusieurs administrateurs, avec authentification.
@@ -390,15 +444,17 @@ PowerShell) et 2 600 lignes de fiches de remédiation.
 ADRemedy répond au besoin de départ : à partir de n'importe quel rapport PingCastle, il
 indique quoi corriger, dans quel ordre et pourquoi, et fournit pour chacune des 187 règles
 un script prudent par construction : il simule d'abord, demande confirmation, journalise,
-sauvegarde et sait revenir en arrière. Les quatre jalons de la feuille de route, et le
-cinquième ajouté en cours de projet, sont réalisés, testés et documentés : l'outil
-s'installe comme une application Windows et s'ouvre par un double-clic.
+sauvegarde et sait revenir en arrière. Les quatre jalons de la feuille de route, et les deux
+ajoutés en cours de projet, sont réalisés, testés et documentés : l'outil s'installe comme
+une application Windows, s'ouvre par un double-clic, garde l'historique de chaque domaine
+et a fait passer un vrai domaine de 75 environ à 5/100.
 
 Le projet a mobilisé des compétences complémentaires du métier d'expert en cybersécurité :
 connaissance des attaques et du durcissement d'Active Directory, développement sécurisé
 (DevSecOps), automatisation PowerShell, conception d'interface et conduite d'un projet par
-jalons. La prochaine étape, la validation sur un laboratoire réel, permettra de passer
-d'un outil vérifié en simulation à un outil éprouvé en conditions réelles.
+jalons. La prochaine étape consiste à étendre le laboratoire (second contrôleur, PKI,
+approbations) pour éprouver en conditions réelles les familles de scripts que le premier
+test n'a pas pu couvrir.
 
 ## Annexe A — Documentation livrée
 
@@ -406,14 +462,16 @@ d'un outil vérifié en simulation à un outil éprouvé en conditions réelles.
 |---|---|
 | `README.md` | Point d'entrée : quel fichier ouvrir, démarrage rapide, arborescence |
 | `docs/rapport-final.pdf` | Ce rapport (Word et PDF) |
-| `docs/comptes-rendus/` | Comptes rendus des jalons 1 à 5 (Word et PDF) |
+| `docs/comptes-rendus/` | Comptes rendus des jalons 1 à 6 (Word et PDF) |
+| `CHANGELOG.md` | Journal des versions (0.5.0, 0.5.1, 0.6.0) |
+| Site https://antohntr.github.io/Web-B3/ | Site de téléchargement de l'installateur (dossier `site-telechargement/`) |
 | `docs/guides/guide-utilisateur.pdf` | Guide d'utilisation de l'application (Word et PDF) |
 | `docs/guides/installation.md` | Installation complète sous Windows : PingCastle, outil, site, poste d'administration (RSAT, droits, WinRM), utilisation des scripts, dépannage |
 | `docs/guides/developpement.md` | Conventions, tests, ajout d'une règle, générateur, faux AD, site web |
 | `docs/annexes/` | Brief de l'interface, wireframes et les 187 fiches de remédiation |
 | `docs/sources/` | Sources Markdown et figures à partir desquelles les documents Word et PDF sont générés |
 | `packaging/` | Construction de l'application : PyInstaller, Inno Setup, `Construire-Application.ps1` |
-| `scripts/` | `Installer-ADRemedy.ps1`, `Demarrer-ADRemedy.ps1`, `Creer-Raccourcis.ps1`, `Test-PrerequisAD.ps1` |
+| `scripts/` | `Installer-ADRemedy.ps1`, `Demarrer-ADRemedy.ps1`, `Creer-Raccourcis.ps1`, `Reinstaller-ADRemedy.bat`, `Test-PrerequisAD.ps1` |
 
 ## Annexe B — Glossaire
 
@@ -421,6 +479,7 @@ d'un outil vérifié en simulation à un outil éprouvé en conditions réelles.
 |---|---|
 | Active Directory (AD) | Annuaire Microsoft qui gère les comptes, groupes, ordinateurs et droits d'un domaine |
 | ACL / ACE | Liste de contrôle d'accès d'un objet / une entrée de cette liste (qui a quel droit) |
+| AD DS | Services de domaine Active Directory : le rôle Windows Server qui fait d'un serveur un contrôleur de domaine |
 | ANSSI | Agence nationale de la sécurité des systèmes d'information ; publie des points de contrôle Active Directory |
 | CSP | Content Security Policy : en-tête qui limite ce qu'une page web a le droit de charger et d'exécuter |
 | CSRF | Falsification de requête : un site tiers déclenche une action à l'insu de l'utilisateur |

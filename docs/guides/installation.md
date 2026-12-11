@@ -252,9 +252,12 @@ Les autres points d'accès (`/api/comparer`, `/api/regles`…) sont décrits sur
 | `-Reseau` | Accessible depuis les autres postes (HTTP non chiffré : réseau d'administration ou proxy HTTPS uniquement) |
 | `-CleApi <secret>` | L'API exige l'en-tête `X-API-Key: <secret>` (recommandé avec `-Reseau`) |
 
-> **Confidentialité** : le rapport n'est jamais écrit sur le disque. Le plan calculé reste
-> en mémoire, lié à votre navigateur, et s'efface après 60 minutes d'inactivité, au bouton
-> « Effacer l'analyse » ou à l'arrêt du serveur. Le suivi « Marquer comme fait » est
+> **Confidentialité** : depuis la version 0.6.0, chaque rapport analysé est enregistré en
+> clair dans l'historique local (`%LOCALAPPDATA%\ADRemedy\historique\<domaine>\`) pour suivre
+> l'évolution du domaine ; il s'efface depuis la page Historique du domaine. Réservez donc
+> ADRemedy à un poste d'administration personnel. L'analyse affichée reste en mémoire, liée à
+> votre navigateur, et s'efface après 60 minutes d'inactivité, au bouton « Effacer
+> l'analyse » ou à l'arrêt du serveur. Le suivi « Marquer comme fait » est
 > enregistré dans votre navigateur uniquement.
 
 ### 3.5 Construire l'application Windows et son installateur

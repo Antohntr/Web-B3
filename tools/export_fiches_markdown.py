@@ -34,7 +34,7 @@ def main() -> None:
         "# Fiches de remédiation PingCastle",
         "",
         f"{len(kb)} règles couvertes. Document généré automatiquement depuis `data/remediation/*.yaml` "
-        "par `tools/export_fiches_markdown.py` : ne pas modifier à la main.",
+        "et `data/explications.yaml` par `tools/export_fiches_markdown.py` : ne pas modifier à la main.",
         "",
         "La semaine indiquée est celle par défaut ; elle peut avancer si PingCastle attribue beaucoup "
         "de points, ou reculer pour respecter une dépendance.",
@@ -52,7 +52,13 @@ def main() -> None:
         lines.append("")
         for rid in ids:
             f = kb[rid]
-            lines += [f"### {rid}", "", f"**{md(f.titre)}**", "", f"*Pourquoi c'est dangereux :* {md(f.danger)}", "",
+            lines += [f"### {rid}", "", f"**{md(f.titre)}**", "", f"*En bref :* {md(f.danger)}", ""]
+            if f.explication:
+                lines += ["**Comprendre la faille**", "",
+                          f"- *Ce que c'est :* {md(f.explication.quoi)}",
+                          f"- *Comment un attaquant l'exploite :* {md(f.explication.exploitation)}",
+                          f"- *Ce qu'il obtient :* {md(f.explication.consequence)}", ""]
+            lines += [
                       f"Gravité **{LABELS[f.gravite]}** · Impact production **{LABELS[f.impact]}** · "
                       f"Effort **{LABELS[f.effort]}** · {LABELS[f.mode]} · Semaine par défaut : {semaine_par_defaut(f)}", "",
                       "**Actions :**", ""]

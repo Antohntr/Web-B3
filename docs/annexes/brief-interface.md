@@ -53,6 +53,8 @@ Le parcours tient en 4 écrans linéaires, tous visibles dans le wireframe.
 
 Hors périmètre pour cette version : comptes utilisateurs, historique des rapports, rapports Cloud / Scanner / multi-domaines, exécution des scripts depuis le navigateur.
 
+> *Mise à jour du 11/12/2026 :* l'historique des rapports par domaine a été ajouté en version 0.6.0 (onglet « Historique », stockage local sur le poste).
+
 - [x] « Marquer comme fait » : suivi gardé dans le navigateur seulement (aucun stockage côté serveur). *Décidé le 16/10/2026.*
 - [x] Comparaison de deux rapports (avant / après) : réalisée (page « Comparer » et `POST /api/comparer`). *Décidé le 16/10/2026.*
 - [x] Export PDF : seulement les règles déclenchées ; les 187 fiches restent consultables sur le site (« Fiches ») et dans la documentation. *Décidé le 16/10/2026.*

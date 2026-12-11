@@ -76,7 +76,9 @@ python tools\export_fiches_markdown.py    # met à jour la documentation
 1. Régénérer le catalogue avec `extract_pingcastle_catalog.py`.
 2. Lancer `python -m pytest` : le test `test_every_pingcastle_rule_has_a_remediation_sheet`
    liste les règles sans fiche.
-3. Ajouter la fiche dans le fichier YAML de la bonne catégorie.
+3. Ajouter la fiche dans le fichier YAML de la bonne catégorie, et son explication (`quoi`,
+   `exploitation`, `consequence`) dans `data\explications.yaml` : le test
+   `test_explications_completes` refuse une fiche sans explication.
 4. Si elle utilise une nouvelle famille de script, la décrire dans `data\prerequis.yaml`.
    Le test `test_every_family_has_prerequisites` le vérifie.
 
@@ -169,6 +171,7 @@ pwsh -File tests\powershell\Invoke-TestScripts.ps1 -DossierScripts $env:TEMP\bib
 | `adremedy\web\vues.py` | Écrans du site (blueprint `site`) |
 | `adremedy\web\api.py` | API REST (blueprint `api`, préfixe `/api`) |
 | `adremedy\web\stockage.py` | Analyses en mémoire : identifiant aléatoire en session, expiration, nombre limité |
+| `adremedy\historique.py` | Historique des rapports par domaine (0.6.0) : un dossier par domaine, rapports XML et `index.json`, sans doublon |
 | `adremedy\web\securite.py` | Jeton CSRF, en-têtes, réception des fichiers en mémoire, noms de fichiers sûrs |
 | `adremedy\web\exports.py` | Rapport PDF (ReportLab), plan JSON, archives ZIP |
 | `adremedy\web\comparaison.py` | Comparaison de deux rapports |
@@ -192,8 +195,12 @@ Ne jamais utiliser `--debug` sur un poste accessible du réseau (console de déb
   Le test `test_gabarits_compatibles_csp` le vérifie, ainsi que l'absence du filtre `|safe`.
 - Tout formulaire `POST` du site contient `<input type="hidden" name="csrf" value="{{ csrf_token() }}">`
   et sa vue appelle `verifier_csrf()`. L'API, sans cookie, n'en a pas besoin.
-- Le rapport ne doit jamais être écrit sur disque : la classe `RequeteSansDisque` garde les envois en
-  mémoire (test `test_rapport_jamais_ecrit_sur_disque`).
+- L'envoi ne doit jamais passer par un fichier temporaire : la classe `RequeteSansDisque` garde les
+  envois en mémoire (test `test_rapport_jamais_ecrit_sur_disque`). Le seul endroit où un rapport est
+  écrit est l'historique (`adremedy\historique.py`, 0.6.0), dans le profil de l'utilisateur.
+- Les noms de domaine servent de noms de dossier : ils passent toujours par `cle_domaine()`, qui
+  neutralise `..`, `/` et `\` (test `test_cle_domaine_sure`). Les routes `/historique/<cle>`
+  refusent toute clé inconnue (404) et l'effacement exige le jeton CSRF (`test_historique_protections`).
 - Le nom du fichier envoyé ne sert qu'à l'affichage, après `nom_affichable()`.
 
 ### 8.4 Tests
@@ -248,3 +255,17 @@ signer `ADRemedy.exe` et l'installateur avec un certificat de signature de code
 
 `tests\test_bureau.py` vérifie le jeton d'accès, le mode application, le repli navigateur,
 l'autotest et la cohérence des fichiers d'empaquetage.
+
+## 10. Versions et publication
+
+Chaque version est décrite dans `CHANGELOG.md` (numérotation MAJEUR.MINEUR.CORRECTIF) et le
+numéro se change dans `adremedy\__init__.py`. Pour publier une version :
+
+1. Construire l'installateur : `packaging\Construire-Application.ps1`.
+2. Mettre à jour le numéro de version dans `site-telechargement\index.html` (liens, version, taille).
+3. Lancer `Publier-ADRemedy.bat` (dossier parent du projet, après y avoir changé `$Version`) :
+   envoi du code sur GitHub, Release `vX.Y.Z` avec l'installateur, publication du site.
+
+Le site de téléchargement (`site-telechargement\`) est publié sur GitHub Pages par
+`.github\workflows\site.yml` à chaque envoi qui le modifie :
+https://antohntr.github.io/Web-B3/
