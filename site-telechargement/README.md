@@ -6,7 +6,7 @@ Tout ce qu'il affiche est dans ce dossier (`assets/`), sauf l'installateur.
 ## Où est l'installateur ?
 
 Le bouton « Télécharger » pointe vers la **Release GitHub** de la version :
-`https://github.com/Antohntr/web/releases/download/v0.6.0/ADRemedy-0.6.0-installation.exe`
+`https://github.com/Antohntr/Web-B3/releases/download/v0.6.0/ADRemedy-0.6.0-installation.exe`
 
 L'installateur n'est pas dans Git (`dist/` est exclu par le `.gitignore`) :
 il est déposé à la main dans la Release.
@@ -14,7 +14,7 @@ il est déposé à la main dans la Release.
 ## Publication
 
 Le site est publié sur **GitHub Pages** par `.github/workflows/site.yml`, à chaque
-`git push` qui modifie ce dossier : https://antohntr.github.io/web/
+`git push` qui modifie ce dossier : https://antohntr.github.io/Web-B3/
 
 ## Nouvelle version
 

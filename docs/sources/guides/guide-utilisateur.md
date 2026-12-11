@@ -33,7 +33,7 @@ sans connexion Internet.
 ### 2.2 Installation
 
 1. Téléchargez **ADRemedy-0.6.0-installation.exe** depuis le site
-   **https://antohntr.github.io/web/** (bouton « Télécharger pour Windows »), puis lancez-le.
+   **https://antohntr.github.io/Web-B3/** (bouton « Télécharger pour Windows »), puis lancez-le.
 2. Si Windows affiche « Windows a protégé votre ordinateur » : cliquez sur **Informations
    complémentaires**, puis **Exécuter quand même**. Ce message apparaît pour tout logiciel
    qui n'est pas signé par un certificat commercial.
