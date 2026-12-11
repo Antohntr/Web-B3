@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false   # recommandé par GitHub pour Pages : deux publications ne s'annulent pas
 
 jobs:
   publier:
