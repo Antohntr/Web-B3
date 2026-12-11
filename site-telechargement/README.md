@@ -1,18 +1,24 @@
 # Site de téléchargement ADRemedy
 
-Site vitrine statique, sans dépendance ni étape de compilation.
+Site vitrine statique (HTML, CSS, JavaScript), sans dépendance ni compilation.
+Tout ce qu'il affiche est dans ce dossier (`assets/`), sauf l'installateur.
 
-## Prévisualiser
+## Où est l'installateur ?
 
-Ouvrir `index.html` dans un navigateur. Le bouton de téléchargement récupère
-directement l’installateur `../dist/ADRemedy-0.5.0-installation.exe`.
+Le bouton « Télécharger » pointe vers la **Release GitHub** de la version :
+`https://github.com/Antohntr/web/releases/download/v0.6.0/ADRemedy-0.6.0-installation.exe`
 
-## Publier
+L'installateur n'est pas dans Git (`dist/` est exclu par le `.gitignore`) :
+il est déposé à la main dans la Release.
 
-Publier le dossier `site-telechargement/` en conservant les dossiers frères
-`dist/` et `docs/`, afin que les liens relatifs vers l’installateur et le guide
-utilisateur restent valides. Si les fichiers sont hébergés séparément, mettre à
-jour leurs liens dans `index.html`.
+## Publication
 
-Avant publication, construire l’installateur correspondant à la version affichée
-sur le site et vérifier que le fichier indiqué existe dans `dist/`.
+Le site est publié sur **GitHub Pages** par `.github/workflows/site.yml`, à chaque
+`git push` qui modifie ce dossier : https://antohntr.github.io/web/
+
+## Nouvelle version
+
+1. Construire l'installateur (`packaging\Construire-Application.ps1`).
+2. Créer une Release GitHub `vX.Y.Z` et y joindre `dist\ADRemedy-X.Y.Z-installation.exe`.
+3. Remplacer `0.6.0` par `X.Y.Z` dans `index.html` (liens, versions, taille).
+4. Commit + push : GitHub Pages republie le site automatiquement.

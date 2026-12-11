@@ -3,8 +3,8 @@
 **Projet :** ADRemedy — Générateur de plan de remédiation Active Directory
 **Sous-titre :** Installer l'application, analyser un rapport PingCastle et appliquer les corrections
 **Auteur :** Antoine
-**Date :** 16/10/2026
-**Version :** ADRemedy 0.5.0
+**Date :** 11/12/2026
+**Version :** ADRemedy 0.6.0
 
 ---
 
@@ -12,8 +12,9 @@
 
 ADRemedy lit le rapport d'audit **PingCastle** de votre domaine Active Directory et vous
 indique **quoi corriger, dans quel ordre et pourquoi**. Pour chaque faille, il fournit une
-fiche en français et un **script PowerShell** prudent : il simule d'abord, demande
-confirmation, journalise chaque action et sait revenir en arrière.
+fiche en français qui explique la faille, et un **script PowerShell** prudent : il simule
+d'abord, demande confirmation, journalise chaque action et sait revenir en arrière. Il garde
+aussi l'**historique** de vos rapports pour suivre l'évolution de chaque domaine.
 
 Le rapport ne quitte jamais votre poste : l'application fonctionne entièrement en local,
 sans connexion Internet.
@@ -31,7 +32,8 @@ sans connexion Internet.
 
 ### 2.2 Installation
 
-1. Lancez **ADRemedy-0.5.0-installation.exe**.
+1. Téléchargez **ADRemedy-0.6.0-installation.exe** depuis le site
+   **https://antohntr.github.io/web/** (bouton « Télécharger pour Windows »), puis lancez-le.
 2. Si Windows affiche « Windows a protégé votre ordinateur » : cliquez sur **Informations
    complémentaires**, puis **Exécuter quand même**. Ce message apparaît pour tout logiciel
    qui n'est pas signé par un certificat commercial.
@@ -104,8 +106,10 @@ suivi est enregistré sur ce poste.
 
 ### 4.4 Ouvrir la fiche d'une action
 
-La fiche détaille le constat du rapport, les objets concernés, le danger, les étapes, les
-précautions et la commande de vérification. La partie **Script PowerShell** donne les
+La fiche détaille le constat du rapport, les objets concernés, les étapes, les précautions
+et la commande de vérification. La partie **Comprendre la faille** explique, pour chacune des
+187 règles, ce qu'est la faiblesse, comment un attaquant l'exploite et ce qu'il obtient :
+de quoi justifier la correction auprès de votre équipe ou de votre direction. La partie **Script PowerShell** donne les
 commandes à copier pour la simulation, l'exécution et le retour arrière.
 
 ![Fiche d'une action.](../figures/ecran_action.png)
@@ -123,17 +127,38 @@ Le menu **Exporter** propose :
 Les fichiers sont enregistrés dans votre dossier **Téléchargements**. Le plan de la semaine
 affichée peut aussi être téléchargé seul depuis la colonne de droite.
 
-### 4.6 Autres fonctions
+### 4.6 Suivre l'évolution d'un domaine
+
+Chaque rapport analysé est enregistré dans l'**historique**, classé par domaine. Le même
+rapport déposé deux fois n'est enregistré qu'une fois, et le rapport de démonstration n'y
+entre pas.
+
+Le menu **Historique** liste vos domaines. La page d'un domaine affiche :
+
+- la **courbe du score global**, scan après scan ;
+- pour chaque scan, l'écart de score avec le précédent, le nombre de failles **corrigées**
+  et de failles **nouvelles** ;
+- le bouton **Ouvrir le plan**, qui recharge l'analyse d'un ancien scan sans redéposer le fichier ;
+- le lien **Évolution**, qui compare un scan au précédent, règle par règle ;
+- le bouton **Effacer l'historique**, qui supprime tous les scans de ce domaine.
+
+![Évolution d'un domaine, scan après scan.](../figures/ecran_historique.png)
+
+Méthode conseillée : déposez un nouveau rapport PingCastle à la fin de chaque semaine du plan
+et suivez la courbe.
+
+### 4.7 Autres fonctions
 
 | Menu | Rôle |
 |---|---|
-| Fiches (187) | Consulter toutes les règles PingCastle et télécharger le script générique de chacune |
+| Fiches (187) | Consulter toutes les règles PingCastle, avec leur explication, et télécharger le script générique de chacune |
+| Historique | Retrouver les scans de chaque domaine et suivre leur évolution (section 4.6) |
 | Comparer | Déposer le rapport d'avant et celui d'après la remédiation pour mesurer l'évolution |
 | Aide | Rappel des commandes, mesures de sécurité |
 
-L'analyse reste disponible tant que l'application est ouverte (60 minutes d'inactivité au
-plus). Le bouton **Effacer l'analyse** la supprime immédiatement ; fermer l'application
-l'efface aussi.
+L'analyse en cours reste affichée tant que l'application est ouverte (60 minutes d'inactivité
+au plus). Le bouton **Effacer l'analyse** la retire de l'écran ; le rapport reste dans
+l'historique, qui s'efface depuis la page du domaine.
 
 ## 5. Appliquer les corrections
 
@@ -172,10 +197,15 @@ Bonnes pratiques :
 
 ## 6. Confidentialité
 
-- Le rapport n'est jamais écrit sur le disque par ADRemedy et n'est envoyé nulle part.
+- Le rapport n'est envoyé nulle part : ADRemedy fonctionne hors ligne.
+- Pour l'historique, chaque rapport analysé est conservé **en clair** sur ce poste, dans
+  `%LOCALAPPDATA%\ADRemedy\historique`, accessible seulement à votre session Windows.
+  Utilisez ADRemedy sur votre poste d'administration personnel, pas sur un poste partagé.
+- Pour supprimer les rapports d'un domaine : menu **Historique** > le domaine >
+  **Effacer l'historique**. La désinstallation supprime tout l'historique.
 - Le serveur interne de l'application n'est joignable que depuis ce poste, et uniquement par
   la fenêtre ADRemedy (jeton d'accès tiré à chaque ouverture).
-- Les seuls fichiers conservés sont ceux que vous exportez, le suivi « fait » et un journal
+- Les autres fichiers conservés sont ceux que vous exportez, le suivi « fait » et un journal
   technique sans contenu du rapport (`%LOCALAPPDATA%\ADRemedy\adremedy.log`).
 
 ## 7. Dépannage
@@ -183,6 +213,7 @@ Bonnes pratiques :
 | Symptôme | Solution |
 |---|---|
 | « Windows a protégé votre ordinateur » | Informations complémentaires, puis Exécuter quand même |
+| « Le Contrôle intelligent des applications a bloqué… » | Cette protection de Windows 11 refuse les applications non signées, sans option pour passer outre. Lancez ADRemedy depuis ses sources : `packaging\Construire-Application.ps1`, puis `scripts\Creer-Raccourcis.ps1` (voir le README du projet) |
 | L'antivirus bloque ADRemedy | Faux positif fréquent pour les applications non signées : demandez une exception à votre service informatique |
 | ADRemedy s'ouvre dans le navigateur avec un message | Composant WebView2 absent : installez « Evergreen Runtime » de Microsoft, ou utilisez ADRemedy ainsi en gardant le message ouvert |
 | « ADRemedy est déjà ouvert » | L'application est déjà lancée : cherchez sa fenêtre dans la barre des tâches |
@@ -193,5 +224,6 @@ Bonnes pratiques :
 ## 8. Désinstaller
 
 Menu Démarrer > **ADRemedy** > **Désinstaller ADRemedy**, ou Paramètres > Applications.
-La désinstallation supprime aussi les données locales de l'application. Les journaux des
+La désinstallation supprime aussi les données locales de l'application, dont l'historique
+des rapports. Les journaux des
 scripts (`C:\Logs_Remediation_AD`) et vos exports sont conservés.
